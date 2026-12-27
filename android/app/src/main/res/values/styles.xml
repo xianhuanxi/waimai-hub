@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#C98B8B</item>
+        <!-- 窗口底色用底栏的暖白：横屏时挖孔让出来的那一条由窗口底色露面，
+             用 #F7F5F1 会和左栏（#FBF9F6）差一线，看着像条缝 -->
+        <item name="android:windowBackground">#FBF9F6</item>
+    </style>
+
+    <!--
+        息屏/后台提醒页：透明底 + 半透明压暗 + 居中卡片。
+        必须是独立 Activity 才能「锁屏上盖住系统界面」（setShowWhenLocked），
+        用 Dialog 做不到这一点。
+    -->
+    <style name="AlertTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:colorAccent">#C98B8B</item>
+    </style>
+</resources>

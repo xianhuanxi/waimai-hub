@@ -1,0 +1,1829 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>外卖管家</title>
+<style>
+  /* ===== 设计语言：与手机版（横版）同一套 =====
+     BG / CARD / TEXT / SUB / ACCENT / OK / LINE 全部取自手机版 UiKit，
+     分区标题、卡片圆角、行的三态（红 › / 绿无箭头 / 灰 »）也照搬，
+     两端的截图放在一起应当看起来是同一个产品。 */
+  :root{
+    --bg:#F7F5F1; --card:#FFFFFF; --ink:#4A4040; --sub:#9A8F8F;
+    --line:#EDE7E0; --accent:#C98B8B; --accent-soft:#F6EDED;
+    --danger:#D64545; --ok:#7A9E74; --radius:14px; --rail:88px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:"PingFang SC","Microsoft YaHei",system-ui,sans-serif;background:var(--bg);color:var(--ink);
+    font-size:14px;line-height:1.5;display:flex;height:100vh;overflow:hidden;-webkit-font-smoothing:antialiased}
+
+  /* —— 左侧常驻栏（对应手机版最左边那一条：店铺 / 订单 / 消息 / 设置）——
+     电脑版这一条是常驻的，按桌面尺寸给：84px 宽、12px 字、36px 店徽，
+     不跟着手机版压到 10px 字那种密度。宽度改了要同步主进程让位（renderer 会自动上报）。 */
+  .rail{width:var(--rail);flex:0 0 var(--rail);background:#FBF9F6;border-right:1px solid var(--line);
+    display:flex;flex-direction:column;align-items:center;padding:12px 0 10px;gap:5px;z-index:5;overflow:hidden}
+  body:not(.collapsed):not(.front) .rail{display:none}
+  .rail::-webkit-scrollbar{width:0}
+  .rail button{width:calc(var(--rail) - 12px);flex:0 0 auto;border:none;background:transparent;border-radius:12px;cursor:pointer;
+    color:var(--sub);display:none;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+    padding:8px 0 6px;font-size:12px;font-weight:600;font-family:inherit;line-height:1.25;white-space:nowrap;
+    transition:background .12s,color .12s}
+  .rail button svg{width:21px;height:21px;stroke-width:1.8}
+  .rail button:hover{background:#F2EDE7;color:var(--accent)}
+  .rail button.on{background:var(--accent-soft);color:var(--accent)}
+  body.collapsed .rail #railToggle,body.collapsed .rail .rnav,body.front .rail #railBack,body.front .rail .rnav{display:flex}
+  body.front .rail .rail-nav-hide{display:none}
+  .rail .sep{width:36px;height:1px;background:var(--line);flex:0 0 1px;margin:5px 0}
+  .rail .mark{font-size:10px;color:#BFB3A8;font-weight:700;line-height:1.1;text-align:center;
+    writing-mode:vertical-rl;letter-spacing:4px;flex:0 0 auto;margin:2px 0}
+  /* 店铺头像：黄=美团 橙=淘宝闪购 红=京东，店名首字 */
+  .rail .store{display:flex!important;width:36px;height:36px;flex:0 0 36px;border-radius:50%;border:2px solid #fff;
+    box-shadow:0 1px 6px rgba(0,0,0,.10);color:#fff;font-size:15px;font-weight:700;padding:0;gap:0}
+  .rail .store.meituan{background:#FFD100;color:#5A4700}
+  .rail .store.eleme{background:#FF6A00}
+  .rail .store.jd{background:#E1251B}
+  .rail .store:hover{transform:scale(1.06)}
+  /* 店铺列表：店多（现在 9 家）时按两列排，不用滚动也压得住；
+     万一更多，这一块自己滚，绝不把下面的「设置」顶出屏幕。 */
+  #railStores{flex:1 1 auto;min-height:0;width:100%;overflow-y:auto;overflow-x:hidden;
+    display:grid;grid-template-columns:repeat(2,36px);gap:7px;justify-content:center;align-content:start;padding:2px 0}
+  #railStores::-webkit-scrollbar{width:0}
+  #collectStat{width:8px;height:8px;border-radius:50%;flex:0 0 8px;margin:3px 0 1px;
+    background:#CFC5B9;box-shadow:0 0 0 3px rgba(207,197,185,.16);transition:background .2s}
+  #collectStat[data-state="ok"]{background:#7FA37F;box-shadow:0 0 0 3px rgba(127,163,127,.16)}
+  #collectStat[data-state="run"]{background:#C9A24B;box-shadow:0 0 0 3px rgba(201,162,75,.18)}
+  #collectStat[data-state="err"]{background:#C06B5C;box-shadow:0 0 0 3px rgba(192,107,92,.16)}
+
+  /* —— 侧栏 —— */
+  .wrap{display:grid;grid-template-columns:272px 1fr;flex:1;min-width:0;height:100vh}
+  /* 收起时 side 是 display:none，只剩一个子项 —— 若仍写两列，主区会被塞进 0 宽的第一列，
+     整个窗口就空了（老版就是这个 bug）。所以收起时改成单列。 */
+  body.collapsed .wrap,body.front .wrap{grid-template-columns:1fr}
+  body.collapsed .side,body.front .side{display:none}
+  .side{background:#FBF9F6;border-right:1px solid var(--line);padding:16px 14px 12px;overflow:hidden;display:flex;flex-direction:column}
+  .sideScroll{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:2px;margin-bottom:4px}
+  .sideScroll::-webkit-scrollbar{width:6px}
+  .sideScroll::-webkit-scrollbar-thumb{background:#E5DDD4;border-radius:3px}
+  .sideHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .brand{display:flex;align-items:center;gap:9px;font-size:16px;font-weight:700;color:var(--ink);letter-spacing:.2px}
+  .brand .logo{width:30px;height:30px;object-fit:contain}
+  .brand small{font-weight:500;color:var(--sub);font-size:11px}
+  .icon-btn{border:1px solid var(--line);background:#fff;border-radius:9px;color:var(--sub);cursor:pointer;
+    width:26px;height:26px;display:flex;align-items:center;justify-content:center;flex:0 0 26px}
+  .icon-btn:hover{border-color:var(--accent);color:var(--accent)}
+  .icon-btn svg{width:15px;height:15px}
+  .sub{color:var(--sub);font-size:12px}
+  .side .sub{margin:3px 0 12px}
+  .sec-title{font-size:12px;color:var(--sub);font-weight:700;margin:14px 0 7px;padding-left:3px;
+    display:flex;align-items:center;justify-content:space-between;letter-spacing:.3px}
+  .mini{border:1px solid var(--line);background:#fff;color:var(--accent);border-radius:8px;padding:2px 9px;
+    font-size:11px;cursor:pointer;font-family:inherit;font-weight:600}
+  .mini:hover{border-color:var(--accent);background:var(--accent-soft)}
+  .account{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 12px;margin-bottom:7px;
+    display:flex;align-items:center;gap:10px;cursor:pointer;transition:border-color .12s,background .12s}
+  .account:hover{border-color:var(--accent);background:#FFF9F9}
+  .account.dragover{border-top:3px solid var(--accent)}
+  .account .dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto}
+  .account .meta{flex:1;min-width:0}
+  .account .name{font-weight:600;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .account .plat{font-size:11.5px;color:var(--sub)}
+  .account .go{font-size:11.5px;color:var(--accent);flex:0 0 auto}
+  .account .rename{width:100%;border:1px solid var(--accent);border-radius:7px;padding:3px 6px;font-size:13px;
+    font-family:inherit;background:#FFFDFD}
+  .handle{color:var(--sub);cursor:grab;font-size:15px;letter-spacing:-2px;flex:0 0 auto}
+  .editbar{display:none;gap:6px;margin:8px 0}
+  body.editing .editbar{display:flex}
+  body.editing .go{display:none}
+  .editbar button{flex:1;border:1px solid var(--line);background:#fff;border-radius:9px;padding:6px;cursor:pointer;
+    font-size:12px;font-family:inherit;color:var(--ink)}
+  .editbar #editDone{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  .add-btn{width:100%;margin-top:2px;padding:9px;border:1px dashed #DCCFC7;background:transparent;color:var(--sub);
+    border-radius:10px;cursor:pointer;font-size:12.5px;font-family:inherit}
+  .add-btn:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .stat{display:flex;gap:8px}
+  .stat button{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 8px;font-size:11.5px;
+    flex:1;text-align:center;font-family:inherit;color:var(--sub);cursor:pointer;transition:.12s}
+  .stat button:hover{border-color:var(--accent);color:var(--accent)}
+  .stat button.on{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .stat b{display:block;font-size:19px;color:var(--accent);margin-top:1px;font-variant-numeric:tabular-nums}
+  .sideSet{margin-top:8px;width:100%;padding:11px;border:1px solid var(--accent);background:var(--accent-soft);
+    color:var(--accent);border-radius:12px;cursor:pointer;font-family:inherit;font-size:13.5px;font-weight:700;
+    display:flex;align-items:center;justify-content:center;gap:8px;transition:.15s}
+  .sideSet:hover{background:var(--accent);color:#fff}
+  .sideSet svg{width:17px;height:17px}
+
+  /* —— 主区 —— */
+  .main{display:flex;flex-direction:column;overflow:hidden;min-width:0}
+  body.front .main{visibility:hidden}
+  .head{padding:16px 22px 10px;display:flex;align-items:flex-start;justify-content:space-between;gap:14px}
+  .head h1{font-size:20px;font-weight:700;letter-spacing:.3px;white-space:nowrap;line-height:1.25}
+  .head .sub{margin-top:2px}
+  .headRight{display:flex;align-items:center;gap:10px;flex:0 0 auto;padding-top:3px}
+  .tabs{display:flex;gap:6px;padding:0;align-items:center}
+  .tab{padding:6px 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);cursor:pointer;
+    font-size:12.5px;color:var(--sub);transition:.13s}
+  .tab:hover{border-color:var(--accent);color:var(--accent)}
+  .tab.on{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:700}
+  .voice{flex:0 0 auto;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:5px 11px;
+    font-size:11.5px;color:var(--sub);cursor:pointer;font-family:inherit;display:flex;align-items:center;gap:5px}
+  .voice.on{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .voice svg{width:14px;height:14px}
+  .summary{display:none}
+  /* 补历史进度条 */
+  .grabbar{margin:0 22px 10px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 13px;
+    display:none;cursor:pointer}
+  .grabbar.on{display:block}
+  .gb-top{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink)}
+  .gb-top b{font-weight:600;flex:0 0 auto}
+  .gb-sub{color:var(--sub);font-size:12px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .gb-pct{color:var(--accent);font-weight:700;font-variant-numeric:tabular-nums;flex:0 0 auto}
+  .gb-track{height:6px;border-radius:4px;background:#F1EBE4;margin-top:8px;overflow:hidden}
+  .gb-track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#E2B6B6,#C98B8B);transition:width .4s ease}
+  .gb-list{margin-top:8px;display:flex;flex-wrap:wrap;gap:6px}
+  .gb-list:empty{display:none}
+  .gb-item{font-size:11.5px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--sub);white-space:nowrap}
+  .gb-item.ok{color:#4E8C6A;border-color:#CFE3D7;background:#F3F9F5}
+  .gb-item.bad{color:#B33A3A;border-color:#F0CFCF;background:#FDF3F3}
+  .gb-item.now{border-color:var(--accent);background:var(--accent-soft);color:var(--accent)}
+  .panels{display:flex;flex:1;min-height:0;overflow:hidden}
+  .list{flex:1;min-width:0;overflow:auto;padding:2px 16px 20px}
+  .empty{color:var(--sub);text-align:center;padding:70px 20px;font-size:13px}
+
+  /* —— 订单列表（对齐手机版横版：一单一卡、左色条、右上预计收入 + ☆ 收藏）——
+     字段口径与手机版 OrderPane 完全一致：金额=预计收入（缺了才退回实付），
+     第一行=姓名 · 手机尾号 + 老客/退货/预定单标签 + 金额 + ☆。 */
+  .olist{display:flex;flex-direction:column;gap:10px}
+  .ocard{display:flex;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;
+    cursor:pointer;transition:border-color .12s,background .12s}
+  .ocard:hover{border-color:var(--accent)}
+  .ocard.sel{border-color:var(--accent);background:#FFF9F9}
+  .ocard.done{opacity:.55}
+  .ocard .stripe{width:4px;flex:0 0 4px;background:#E8E2DA}
+  .ocard.new .stripe{background:var(--accent)}
+  .ocard.new{background:#FFFBF9}
+  .ocard .obody{flex:1;min-width:0;padding:11px 12px 11px 11px}
+  .ocard .r1{display:flex;align-items:center;gap:5px;min-width:0}
+  .ocard .who{font-size:15px;font-weight:700;color:var(--ink);min-width:0;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+  .ocard .otag{font-size:10px;line-height:1.6;padding:1px 5px;border-radius:4px;white-space:nowrap;flex:0 0 auto}
+  .ocard .otag.old{color:#B08968;background:#F7EFE3}
+  .ocard .otag.refund{color:#C0616B;background:#FBEBEC}
+  .ocard .otag.res{color:#E01B1B;border:1px solid #E01B1B;font-weight:700}
+  .ocard .otag.dim{color:#8A7C6B;background:#F1EDE7}
+  .ocard .otag.ok{color:var(--ok);background:#EAF4EE}
+  .ocard .amt{margin-left:auto;font-size:15px;font-weight:700;color:var(--accent);white-space:nowrap;flex:0 0 auto;
+    font-variant-numeric:tabular-nums}
+  .ocard .star{flex:0 0 auto;background:none;border:none;font-family:inherit;font-size:17px;line-height:1;
+    color:#C6BCB4;padding:0 0 0 6px;cursor:pointer}
+  .ocard .star.on{color:var(--accent)}
+  .ocard .r2{display:flex;align-items:center;gap:5px;margin-top:6px;font-size:11.5px;color:var(--sub);min-width:0}
+  .ocard .r2 .badge{font-size:10.5px;padding:1px 6px}
+  .ocard .r2 .meta{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ocard .r2 .eta{margin-left:auto;color:#8C7B6B;white-space:nowrap;flex:0 0 auto}
+  .ocard .noteline{margin-top:5px;font-size:11.5px;color:#B08968;overflow:hidden;display:-webkit-box;
+    -webkit-line-clamp:2;-webkit-box-orient:vertical}
+  .morebtn{display:block;width:100%;margin:10px 0 0;padding:10px;border:1px dashed #DCCFC7;background:transparent;
+    color:var(--sub);border-radius:12px;cursor:pointer;font-size:13px;font-family:inherit}
+  .morebtn:hover{border-color:var(--accent);color:var(--accent)}
+  .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--danger);margin-right:5px;
+    vertical-align:middle;box-shadow:0 0 0 3px rgba(198,74,74,.12);flex:0 0 auto}
+  .tab .dot{width:7px;height:7px;margin:0 0 0 6px;box-shadow:none}
+  /* 平台角标 */
+  .badge{font-size:11px;padding:2px 8px;border-radius:8px;font-weight:700;white-space:nowrap;flex:0 0 auto}
+  .pdot{display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:4px;
+    font-size:9.5px;font-weight:800;line-height:1;flex:0 0 auto}
+  .seqno{display:inline-flex;align-items:center;justify-content:center;min-width:30px;height:21px;padding:0 7px;
+    border-radius:7px;font-size:12.5px;font-weight:800;flex:0 0 auto}
+  .tag{display:inline-block;font-size:11px;padding:1px 8px;border-radius:8px;background:#FDECEC;color:var(--danger);
+    font-weight:600;white-space:nowrap;flex:0 0 auto}
+  .tag.done{background:#EAF4EE;color:var(--ok)}
+  .tag.demo{background:#F1EDE7;color:#8A7C6B;font-weight:600}
+  .pager{display:flex;align-items:center;justify-content:center;gap:12px;padding:10px 0 20px;color:var(--sub);font-size:12px}
+  .pager button{border:1px solid var(--line);background:#fff;border-radius:9px;padding:4px 12px;cursor:pointer;
+    color:var(--ink);font-size:12px;font-family:inherit}
+  .pager button:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+  .pager button:disabled{opacity:.4;cursor:default}
+
+  /* —— 消息卡片 —— */
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:12px 14px;
+    margin-bottom:10px;cursor:pointer;transition:border-color .12s,box-shadow .12s}
+  .card:hover{border-color:var(--accent);box-shadow:0 3px 14px rgba(201,139,139,.10)}
+  .card.sel{border-color:var(--accent);background:#FFF9F9}
+  .card.done{opacity:.55}
+  .card .row1{display:flex;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap}
+  .ono{font-size:13px;font-weight:700;color:var(--accent);word-break:break-all;flex:0 1 auto;max-width:420px}
+  .platno{font-size:11px;color:var(--sub);word-break:break-all}
+  .card .time{font-size:12px;color:var(--sub);margin-left:auto}
+  .msgcard{display:grid;grid-template-columns:110px 1fr;gap:12px;align-items:start}
+  .msgcard .who{font-weight:600;color:var(--accent);font-size:13px}
+  .msgcard .body{word-break:break-all}
+  .msgline{display:flex;gap:10px;padding:3px 0;border-bottom:1px dashed var(--line)}
+  .msgline:last-child{border-bottom:none}
+  .msgline .mflag{flex:0 0 auto;font-weight:700;font-size:12.5px}
+  .msgline .mflag.guest{color:#6E6459}
+  .msgline .mflag.mine{color:#B35C6E}
+  .msgline .mtime{color:var(--sub);font-size:12px;flex:0 0 auto;margin-left:auto;padding-left:10px;white-space:nowrap}
+  .msgline .mtext{word-break:break-all;flex:1 1 auto}
+  .acts{display:flex;gap:8px;margin-top:11px;justify-content:flex-end;flex-wrap:wrap}
+  .btn{border:1px solid var(--line);background:#FAF8F5;border-radius:9px;padding:7px 14px;cursor:pointer;
+    font-size:12px;color:var(--ink);font-family:inherit}
+  .btn:hover{border-color:var(--accent);color:var(--accent)}
+  .btn.pri{background:var(--accent);border-color:var(--accent);color:#fff}
+
+  /* —— 右侧详情 —— */
+  .detail{width:392px;flex:0 1 392px;min-width:340px;border-left:1px solid var(--line);background:#FBF9F6;
+    overflow:auto;padding:16px 16px 22px;display:none}
+  .detail.on{display:block}
+  .detail h3{font-size:15px;color:var(--ink);font-weight:700;margin-bottom:3px;display:inline-block}
+  .detail .close{float:right;border:none;background:none;color:var(--sub);font-size:20px;cursor:pointer;line-height:1}
+  .detail .subline{font-size:12px;color:var(--sub);margin:2px 0 12px;word-break:break-all}
+  .dgroup{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px}
+  .dgroup .gt{font-size:12px;font-weight:700;color:var(--sub);margin-bottom:8px;letter-spacing:.3px}
+  .kv{display:grid;grid-template-columns:74px 1fr;gap:7px 8px;font-size:13px;align-items:start}
+  .kv .k{color:var(--sub)}
+  .kv .v{word-break:break-all}
+  .kv .v.hot{color:var(--danger);font-weight:700}
+  .dhead{display:flex;align-items:center;gap:8px;margin:2px 0 3px}
+  .dseq{font-size:20px;font-weight:700;color:var(--ink);line-height:1.1}
+  .detail .copyval{cursor:pointer}
+  .detail .copyval:hover{color:var(--accent)}
+  .detail .v.accent{color:var(--accent);font-weight:700}
+  .detail .v.red{color:var(--danger);font-weight:700}
+  .dphone{font-size:15px;font-weight:700;color:var(--accent)}
+  .dacts{display:flex;gap:8px;margin-top:2px}
+  .dacts .btn{flex:1;text-align:center;padding:9px 8px}
+  .dacts .btn.pri{color:#fff}
+  .items{min-width:0;max-height:220px;overflow:auto}
+  .items .lbl{font-size:11px;color:var(--sub);display:block;margin-bottom:3px}
+  .item{display:flex;gap:10px;align-items:baseline;padding:3px 0;border-bottom:1px dashed #F3EFE9}
+  .item:last-child{border-bottom:none}
+  .item .iname{flex:1;min-width:0;font-size:12.5px;word-break:break-all;line-height:1.45}
+  .item .iqty{flex:0 0 auto;color:var(--sub);font-weight:600;font-size:12px;white-space:nowrap;margin-left:8px}
+  .item .iqty.hot{color:var(--danger);font-weight:800}
+
+  /* —— 通用弹窗（添加店铺 / 删除店铺）—— */
+  .modal{position:fixed;inset:0;background:rgba(74,64,64,.30);display:none;align-items:center;justify-content:center;z-index:10}
+  .modal.on{display:flex}
+  body.front .modal{display:none!important}
+  body.front .modal.on{display:none!important}
+  .dialog{background:var(--card);border-radius:16px;padding:22px;width:390px;box-shadow:0 16px 50px rgba(0,0,0,.14)}
+  .dialog h3{margin-bottom:12px;color:var(--ink);font-size:16px}
+  .dialog label{display:block;font-size:12px;color:var(--sub);margin:10px 0 4px}
+  .dialog input,.dialog select{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:9px;font-size:13px;
+    font-family:inherit;background:#FBF9F6;color:var(--ink)}
+  .hintline{font-size:11px;color:var(--sub);margin-top:12px;line-height:1.6}
+
+  /* ===== 设置：整页两栏，跟手机版横屏那一页对齐 =====
+     左栏（可滚）：提醒 / 数据 / 运行状态；右栏（锁死）：关于 + 请作者喝茶。 */
+  #setModal{background:rgba(74,64,64,.26);align-items:stretch;justify-content:center;padding:26px 28px}
+  .setpane{background:var(--bg);border-radius:18px;width:min(1080px,96vw);height:min(760px,100%);
+    display:flex;gap:0;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.16)}
+  .setLeft{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;padding:20px 16px 16px 22px}
+  .setLeft .setHead{padding-right:6px}
+  .setScroll .sec-title:first-child{margin-top:4px}
+  .setHead h2{font-size:20px;font-weight:700;letter-spacing:.3px}
+  .setHead .sub{margin-top:2px}
+  /* 左栏两列：提醒 | 数据+运行状态。桌面宽、屏高有限，一列排下去必然要滚，
+     两列刚好一屏放完（手机版是一列，但手机是竖着滚的，这里按桌面习惯折成两列，卡片/行样式不变）。 */
+  .setScroll{flex:1;min-height:0;overflow:auto;padding-right:8px;margin-top:4px;
+    display:grid;grid-template-columns:1fr 1fr;gap:0 16px;align-content:start}
+  .setCol{min-width:0}
+  .setRight{flex:0 0 372px;border-left:1px solid var(--line);padding:20px 20px 16px;display:flex;flex-direction:column;
+    background:#FBF9F6}
+  .setRight .sec-title{margin-top:0}
+  .card.rows{padding:0 14px}
+  .card.rows>.srow:last-child{border-bottom:none}
+  /* 行的三态：红 ›（可改）/ 绿 无箭头（只展示）/ 灰 »（跳系统） */
+  .srow{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #F4F0EA}
+  .srow .k{flex:1;min-width:0;font-size:13.5px}
+  .srow .k small{display:block;color:var(--sub);font-size:10.5px;margin-top:1px;line-height:1.45}
+  .srow .v{font-size:12px;white-space:nowrap;flex:0 0 auto}
+  .srow .arrow{flex:0 0 auto;font-size:15px;line-height:1;color:var(--sub);margin-left:2px}
+  .srow.edit .v{color:var(--accent);font-weight:600}
+  .srow.edit .arrow{color:var(--accent)}
+  .srow.info .v{color:var(--ok)}
+  .srow.sys .arrow{color:#B3A79B;font-size:13px}
+  .srow.danger .v{color:var(--danger);font-weight:700}
+  .srow.danger .arrow{color:var(--danger)}
+  .srow.clickable{cursor:pointer}
+  .srow.clickable:hover .k{color:var(--accent)}
+  /* 请作者喝茶（与手机版同序：标题 → 9.9 → 码 → 渠道 → 扫码打赏） */
+  /* 打赏卡吃满右栏「关于」下面的剩余高度，内容垂直居中 —— 与手机版横屏一致：
+     关于在上、码在下、中间不留一大块空白。 */
+  .donate{flex:1 1 auto;margin-top:10px;background:var(--card);border:1px solid var(--line);
+    border-radius:14px;padding:14px 16px 12px;text-align:center;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:2px;min-height:0}
+  .donate b{font-size:13px;color:var(--ink);display:block}
+  .donate .dcTip{display:block;font-size:12px;color:var(--accent);margin-top:2px}
+  .donate .dcQr{width:196px;height:196px;max-height:56%;object-fit:contain;margin:10px auto 9px;display:block;
+    border:1px solid var(--line);border-radius:12px;padding:5px;background:#fff;flex:0 0 auto}
+  .donate .dcWay{display:block;font-size:12px;color:var(--sub);line-height:1.55}
+  .setFoot{display:flex;justify-content:flex-end;padding-top:12px}
+  .acct-del{border:1px solid #F3D6D6;background:#FDECEC;color:var(--danger);border-radius:7px;font-size:11px;
+    padding:3px 8px;cursor:pointer;font-family:inherit;margin-left:6px;flex:0 0 auto}
+  .acct-del:hover{background:#FADADA}
+
+  /* —— 应用内提醒卡（新单/新消息立刻浮出来，不等系统通知）—— */
+  .alerts{position:fixed;right:18px;bottom:18px;z-index:96;display:flex;flex-direction:column-reverse;gap:8px;
+    pointer-events:none;max-width:360px}
+  .alert{pointer-events:auto;display:flex;gap:10px;align-items:stretch;background:#fff;border:1px solid var(--line);
+    border-radius:14px;box-shadow:0 10px 30px rgba(74,64,64,.16);padding:11px 13px 11px 0;min-width:290px;
+    cursor:pointer;animation:alertIn .16s ease-out;overflow:hidden}
+  .alert .bar{width:4px;border-radius:14px 0 0 14px;flex:0 0 4px;background:var(--accent)}
+  .alert .abody{flex:1;min-width:0;padding-left:10px}
+  .alert .atop{display:flex;align-items:center;gap:6px}
+  .alert .atitle{font-size:13px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .alert .atime{margin-left:auto;font-size:11px;color:var(--sub);flex:0 0 auto}
+  .alert .atext{font-size:12.5px;color:var(--sub);margin-top:3px;line-height:1.45;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .alert .aact{font-size:10.5px;color:#B9A6A6;margin-top:5px;font-weight:600;letter-spacing:.1px}
+  .alert.hide{animation:alertOut .14s ease-in forwards}
+  @keyframes alertIn{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
+  @keyframes alertOut{to{opacity:0;transform:translateY(6px) scale(.98)}}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(10px);background:#2B2724;color:#fff;
+    font-size:12px;padding:8px 14px;border-radius:10px;opacity:0;pointer-events:none;transition:.16s;z-index:99}
+  .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+
+</style>
+</head>
+<body>
+<div class="rail" id="rail">
+  <button id="railBack" class="rail-nav-hide" title="返回看板" aria-label="返回看板">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M15 18l-6-6 6-6"/></svg><span>返回</span>
+  </button>
+  <button id="railToggle" title="展开侧栏" aria-label="展开或收起侧栏">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" id="railIcon"><path d="M9 18l6-6-6-6"/></svg><span>展开</span>
+  </button>
+  <button class="rnav" id="railStoreNav" data-nav="store" title="店铺看板">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M4 9h16l-1 11H5L4 9z"/><path d="M8 9V7a4 4 0 0 1 8 0v2"/></svg><span>店铺</span>
+  </button>
+  <button class="rnav" id="railOrderNav" data-nav="order" title="订单">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg><span>订单</span>
+  </button>
+  <button class="rnav" id="railMsgNav" data-nav="msg" title="顾客消息">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/></svg><span>消息</span>
+  </button>
+  <div class="sep"></div>
+  <div id="railStores"></div>
+  <div id="collectStat" title="采集状态"></div>
+  <div class="mark">外卖</div>
+  <button class="rnav" id="railSetBtn" title="设置">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span>
+  </button>
+</div>
+<div class="wrap">
+  <aside class="side" id="side">
+    <div class="sideHead">
+      <div class="brand">
+        <img class="logo" src="../assets/icon.png" alt="外卖管家" />
+        <span>外卖管家 <small>（单机版）</small></span>
+      </div>
+      <button class="icon-btn" id="collapseBtn" title="收起侧栏" aria-label="收起侧栏">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+      </button>
+    </div>
+    <div class="sub" id="sideSub">全部店铺 · 0 个账号</div>
+
+    <div class="sideScroll">
+    <div class="sec-title">账号 <button class="mini" id="editBtn">编辑</button></div>
+    <div id="accounts"></div>
+    <div class="editbar" id="editBar"><button id="editDone">完成</button><button id="editCancel">取消</button></div>
+    <button class="add-btn" id="addAccount">+ 添加账号</button>
+    </div>
+
+    <div class="sec-title">运行状态</div>
+    <div class="stat">
+      <button data-tab="order" id="statOrder">7 日订单<b id="orderCount">0</b></button>
+      <button data-tab="msg" id="statMsg">顾客消息<b id="msgCount">0</b></button>
+    </div>
+
+    <button class="sideSet" id="setBtn" title="设置（播报 / 重抓 / 关于）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>设置</span>
+    </button>
+  </aside>
+
+  <main class="main">
+    <div class="head">
+      <div>
+        <h1>最新提醒</h1>
+        <div class="sub" id="headSub">全部店铺 · 0 个账号</div>
+      </div>
+      <div class="headRight">
+        <div class="tabs">
+          <div class="tab on" data-tab="order">订单</div>
+          <div class="tab" data-tab="msg">顾客消息</div>
+        </div>
+        <button class="voice on" id="voiceBtn" title="开关语音播报">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg><span>播报</span>
+        </button>
+      </div>
+    </div>
+    <div class="grabbar" id="grabBar" title="点一下收起">
+      <div class="gb-top"><b id="gbTitle">正在补历史…</b><span class="gb-sub" id="gbSub"></span><span class="gb-pct" id="gbPct">0%</span></div>
+      <div class="gb-track"><i id="gbFill"></i></div>
+      <div class="gb-list" id="gbList"></div>
+    </div>
+    <div class="summary" id="summary" style="display:none"></div>
+    <div class="panels">
+      <div class="list" id="list"><div class="empty">正在采集…</div></div>
+      <aside class="detail" id="detail"></aside>
+    </div>
+  </main>
+</div>
+
+<div class="modal" id="modal">
+  <div class="dialog">
+    <h3>添加店铺账号</h3>
+    <label>平台</label>
+    <select id="fPlatform">
+      <option value="meituan">美团外卖</option>
+      <option value="eleme">淘宝闪购</option>
+      <option value="jd">京东秒送</option>
+    </select>
+    <label>店铺名称</label>
+    <input id="fName" placeholder="如：一店·美团2" />
+    <label>账号（选填，仅备注用）</label>
+    <input id="fUser" placeholder="登录在页面里人工完成，不收密码" />
+    <div class="hintline">添加后点账号卡片进平台首页，在页面里自己输入账号密码和验证码；登录态保存在这个账号的独立会话里。</div>
+    <div class="acts">
+      <button class="btn" id="cancelAdd">取消</button>
+      <button class="btn pri" id="saveAdd">添加</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="setModal">
+  <div class="setpane">
+    <div class="setLeft">
+      <div class="setHead">
+        <h2>设置</h2>
+        <div class="sub" id="setSub">全部店铺 · 0 个账号</div>
+      </div>
+      <div class="setScroll">
+        <div class="setCol">
+        <div class="sec-title">提醒</div>
+        <div class="card rows">
+          <div class="srow edit clickable" id="setVoice">
+            <div class="k">语音播报<small>只念「哪个平台哪个店有单」，不念顾客名和聊天内容</small></div>
+            <div class="v" id="setVoiceVal">开</div><div class="arrow">›</div>
+          </div>
+          <div class="srow edit clickable" id="setRingtone">
+            <div class="k">提醒铃声<small>程序内置提示音，不依赖系统通知与专注助手</small></div>
+            <div class="v" id="setRingtoneVal">清脆叮</div><div class="arrow">›</div>
+          </div>
+          <div class="srow edit clickable" id="setSpeakTimes">
+            <div class="k">播报次数<small>点一下在 1 / 2 / 3 次之间切换，铃声同步</small></div>
+            <div class="v" id="setSpeakTimesVal">1 次</div><div class="arrow">›</div>
+          </div>
+          <div class="srow edit clickable" id="setAutoPick">
+            <div class="k">自动拣货 · 美团 / 淘宝闪购<small>新单 3 分钟后自动点「拣货完成」；美团先切「未处理」、淘宝先切「待拣货」，只点本单</small></div>
+            <div class="v" id="setAutoPickVal">开</div><div class="arrow">›</div>
+          </div>
+          <div class="srow edit clickable" id="setSpeakTest">
+            <div class="k">自检：念一句<small>现场判断是没播报，还是播报了没出声</small></div>
+            <div class="v">念一句</div><div class="arrow">›</div>
+          </div>
+        </div>
+
+        </div>
+        <div class="setCol">
+        <div class="sec-title">数据</div>
+        <div class="card rows">
+          <div class="srow danger clickable" id="setRefetch">
+            <div class="k">清空并抓取近 7 天<small>先清空本机台账，再从平台重抓；平台后台不受影响</small></div>
+            <div class="v">抓取</div><div class="arrow">›</div>
+          </div>
+          <div class="srow sys clickable" id="setNotifyTest">
+            <div class="k">测试提醒<small>立刻发一条，看右下角提醒卡与系统弹窗是否都到</small></div>
+            <div class="v">发一条</div><div class="arrow">»</div>
+          </div>
+          <div class="srow sys clickable" id="setDiag">
+            <div class="k">采集诊断日志<small>每个店抓到几单、卡在哪一步</small></div>
+            <div class="v">打开</div><div class="arrow">»</div>
+          </div>
+          <div class="srow sys clickable" id="setSite">
+            <div class="k">发布页<small>xitoys.cn · 单机运行，不上传任何数据</small></div>
+            <div class="v">打开</div><div class="arrow">»</div>
+          </div>
+          <div class="srow sys clickable" id="setTel">
+            <div class="k">联系电话 / 微信<small>13800138000 · 点击复制</small></div>
+            <div class="v" id="setTelVal">复制</div><div class="arrow">»</div>
+          </div>
+        </div>
+
+        <div class="sec-title">运行状态</div>
+        <div class="card rows">
+          <div class="srow info"><div class="k">采集账号</div><div class="v" id="setAccountsVal">0 个</div></div>
+          <div class="srow info"><div class="k">近 7 日已入库</div><div class="v" id="setLedgerVal">订单 0 · 会话 0</div></div>
+          <div class="srow info"><div class="k">采集节拍</div><div class="v">单 4 秒 / 消息 5 秒</div></div>
+          <div class="srow info"><div class="k">后台常驻</div><div class="v">关窗不停，托盘在跑</div></div>
+        </div>
+        </div>
+        <div class="hintline" style="padding:2px 4px 8px;grid-column:1/-1">提醒同时走两条线：应用内提醒卡（即时）＋系统通知（右下角）。
+          系统通知被「专注助手」吞掉时，应用内这张一定还在。</div>
+      </div>
+    </div>
+
+    <aside class="setRight">
+      <div class="sec-title">关于</div>
+      <div class="card rows">
+        <div class="srow info"><div class="k">外卖管家（单机版）</div><div class="v" id="ver">—</div></div>
+        <div class="srow info"><div class="k">支持平台</div><div class="v">美团外卖 / 淘宝闪购 / 京东秒送</div></div>
+        <div class="srow sys clickable" id="setDownload">
+          <div class="k">新版本下载（含电脑版）</div>
+          <div class="v">xitoys.cn/download</div><div class="arrow">»</div>
+        </div>
+      </div>
+
+      <div class="donate">
+        <b>请作者喝茶</b>
+        <span class="dcTip">不要超过 9.9 哟</span>
+        <img class="dcQr" src="../assets/donate-qr.png" alt="收款二维码" />
+        <span class="dcWay">微信 / 支付宝 / 云闪付</span>
+        <span class="dcWay">扫码打赏</span>
+      </div>
+
+      <div class="setFoot"><button class="btn pri" id="setClose">关闭</button></div>
+    </aside>
+  </div>
+</div>
+
+<div class="modal" id="delModal">
+  <div class="dialog">
+    <h3>删除店铺</h3>
+    <p id="delWarn" style="font-size:12px;color:var(--sub);line-height:1.8"></p>
+    <input id="delInput" placeholder="确定删除XXX" />
+    <div class="acts">
+      <button class="btn" id="delCancel">取消</button>
+      <button class="btn pri" id="delOk" style="background:var(--danger);border-color:var(--danger)">删除</button>
+    </div>
+  </div>
+</div>
+
+<div class="alerts" id="alerts"></div>
+
+<script>
+
+const $ = (s) => document.querySelector(s);
+const ORDER_PAGE = 60;          // 与手机版一致：一次 60 单，点「加载更多」再加 60
+let orderShown = ORDER_PAGE;
+let state = { orders: [], messages: [], recentOrders: [] };
+let accounts = [];
+let current = 'order';
+let selectedOrder = null;   // 默认不选中，进订单页不展开详情
+let front = false;
+let editing = false;
+let dragId = null;
+let voiceOn = true;
+
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function pkey(a){ return a && (a.platformKey || a.platform) || ''; }
+const PLAT_STYLE = {
+  meituan: { label:'美团外卖', bg:'#FFD100', fg:'#5A4700' },
+  eleme:   { label:'淘宝闪购', bg:'#FF6A00', fg:'#FFFFFF' },
+  jd:      { label:'京东秒送', bg:'#E1251B', fg:'#FFFFFF' },
+};
+function platInfo(p){
+  if(/meituan|美团/i.test(p||'')) return PLAT_STYLE.meituan;
+  if(/jd|京东/i.test(p||'')) return PLAT_STYLE.jd;
+  return PLAT_STYLE.eleme;
+}
+function platBadge(p){
+  const x=platInfo(p);
+  return '<span class="badge" style="background:'+x.bg+';color:'+x.fg+'">'+x.label+'</span>';
+}
+/* 订单卡片/详情第二行的平台小标：手机版那里是平台 logo 图，
+   电脑版没有整套 logo 资源，用同色圆角方章 + 首字（美/淘/京）对应，
+   避免「[美团外卖] 美团外卖 · 一店」这种文字重复。 */
+function platDot(p){
+  const x=platInfo(p);
+  const ch=/meituan|美团/i.test(p||'')?'美':/jd|京东/i.test(p||'')?'京':'淘';
+  return '<span class="pdot" style="background:'+x.bg+';color:'+x.fg+'" title="'+x.label+'">'+ch+'</span>';
+}
+function seqBadge(o, p){
+  const n=Number(o && (o.seq || o.dayseq)) || 0;
+  const x=platInfo(p);
+  return '<span class="seqno" style="background:'+x.bg+';color:'+x.fg+'" title="平台单号：'+esc((o&&o.orderNo)||'—')+'">'+(n?n+'#':'—')+'</span>';
+}
+function avatarClass(a){
+  const p=pkey(a);
+  if(/meituan|美团/i.test(p)) return 'meituan';
+  if(/jd|京东/i.test(p)) return 'jd';
+  return 'eleme';
+}
+function platformLabel(a){
+  const p=pkey(a);
+  return platInfo(p).label;
+}
+function orderKey(o){ return 'no:'+o.storeId+':'+o.orderNo; }
+function unhandled(kind){ return state[kind].filter(x=>!x.handled); }
+
+/* —— 侧栏收起 / 平台页置前 —— */
+async function setCollapsed(v){
+  if(!v && front){ await window.wb.demote(); front=false; document.body.classList.remove('front'); }
+  document.body.classList.toggle('collapsed', !!v);
+  try { localStorage.setItem('wb_side_collapsed', v ? '1' : '0'); } catch(e){}
+  syncRail();
+}
+function syncRail(){
+  const open = front || document.body.classList.contains('collapsed');
+  $('#railIcon').innerHTML = open ? '<path d="M9 18l6-6-6-6"/>' : '<path d="M15 18l-6-6 6-6"/>';
+  $('#railToggle').title = front ? '返回看板并展开侧栏' : (open ? '展开侧栏' : '收起侧栏');
+}
+async function backToBoard(tab){
+  if (front) { await window.wb.demote(); front=false; document.body.classList.remove('front'); }
+  if (tab) setTab(tab);
+  await setCollapsed(false);
+  syncRailNav();
+}
+/* 弹窗的统一出口（2026-12-09 死锁事故）：
+   在店里点开「设置」再进平台页，设置弹窗的遮罩看不见（被原生网页盖住），
+   但 fixed inset:0 的遮罩仍在最上层吃掉左侧窄栏的点击 —— 用户「哪里都点不了、撤回也不行」。
+   三条兜底：置前时强制关、点遮罩空白关、按 Esc 关（没弹窗时 Esc 回看板）。 */
+function closeAllModals(){
+  document.querySelectorAll('.modal.on').forEach(m=>m.classList.remove('on'));
+}
+document.querySelectorAll('.modal').forEach(m=>{
+  m.addEventListener('mousedown', e=>{ if(e.target===m) m.classList.remove('on'); });
+});
+document.addEventListener('keydown', e=>{
+  if(e.key!=='Escape') return;
+  const on=document.querySelectorAll('.modal.on');
+  if(on.length){ e.preventDefault(); on[on.length-1].classList.remove('on'); return; }
+  if(front){ e.preventDefault(); backToBoard(); }
+});
+$('#railBack').addEventListener('click', ()=>backToBoard());
+$('#collapseBtn').addEventListener('click', ()=>setCollapsed(true));
+$('#railToggle').addEventListener('click', async () => {
+  if (front) { await backToBoard(); return; }
+  await setCollapsed(!document.body.classList.contains('collapsed'));
+});
+try { if (localStorage.getItem('wb_side_collapsed') === '1') document.body.classList.add('collapsed'); } catch(e){}
+try { voiceOn = localStorage.getItem('wb_voice') !== '0'; } catch(e){}
+syncRail();
+
+/* —— 账号 —— */
+async function loadAccounts(){
+  try {
+    const d = await window.wb.accounts();
+    window.__platforms = d.platforms || {};
+    accounts = d.accounts || [];
+    renderAccounts(); renderRailStores(); renderSummary(); updateCounts();
+  } catch (e) {
+    console.error('加载账号失败', e);
+    $('#accounts').innerHTML = '<div class="empty" style="padding:14px">账号加载失败：'+esc(e && e.message || e)+'</div>';
+  }
+}
+function renderAccounts(){
+  const box = $('#accounts');
+  if(!accounts.length){ box.innerHTML = '<div class="empty" style="padding:20px">还没有账号</div>'; return; }
+  box.innerHTML = accounts.map((a,i)=>
+    editing
+      ? '<div class="account" draggable="true" data-idx="'+i+'" data-id="'+esc(a.id)+'">'+
+          '<span class="handle" title="拖动排序">⋮⋮</span>'+
+          '<div class="meta"><input class="rename" value="'+esc(a.name)+'" data-idx="'+i+'" />'+
+          '<div class="plat">'+esc(platformLabel(a))+'</div></div>'+
+          '<button class="acct-del" data-del="'+esc(a.id)+'" title="删除这家店（需要手打店名确认）">删除</button>'+
+        '</div>'
+      : '<div class="account" data-store="'+esc(a.id)+'" title="点击进入该店平台首页（未登录时平台会显示登录页）">'+
+          '<span class="dot" style="background:'+esc(a.color||'#C98B8B')+'"></span>'+
+          '<div class="meta"><div class="name">'+esc(a.name)+'</div>'+
+          '<div class="plat">'+esc(platformLabel(a))+'</div></div>'+
+          '<span class="go">进店 ›</span></div>'
+  ).join('');
+}
+function renderRailStores(){
+  $('#railStores').innerHTML = accounts.map(a=>{
+    const ch = String(a.name||'店').trim().charAt(0) || '店';
+    return '<button class="store '+avatarClass(a)+'" data-store="'+esc(a.id)+'" title="'+esc(a.name)+' · '+esc(platformLabel(a))+'">'+esc(ch)+'</button>';
+  }).join('');
+}
+function renderSummary(){
+  // 顶部「全部门店 / 各店筛选」那条已按需求移除：订单、消息都全量展示，不再按店筛选
+  const box = $('#summary');
+  if (box) { box.innerHTML = ''; box.style.display = 'none'; }
+}
+
+/* —— 订单列表：一条订单一行；右侧详情显示选中单，默认选中第一条 —— */
+/* 订单「真实下单时间」：平台时间戳 → 「11-27 21:51」文本 → 入库时间。
+   旧版用 lastSeen 判窗口，导致「11-29 抓进来的 11 月初订单」永远算 3 天前。 */
+function orderAt(o){
+  const ts = Number(o && o.ts) || 0;
+  if (ts > 0) return ts > 1e12 ? ts : ts * 1000;
+  const s = String((o && o.time) || '');
+  const m = s.match(/(?:(\d{4})-)?(\d{1,2})-(\d{1,2})\s+(\d{1,2}):(\d{2})/);
+  if (m) {
+    const now = new Date();
+    const y = m[1] ? Number(m[1]) : now.getFullYear();
+    const d = new Date(y, Number(m[2])-1, Number(m[3]), Number(m[4]), Number(m[5]), 0, 0);
+    if (!m[1] && d.getTime() > now.getTime() + 86400000) d.setFullYear(y - 1);
+    return d.getTime();
+  }
+  /* 不能用 lastSeen：那是「最后一次抓到」的时间，每补抓一次就把老单顶上来。 */
+  return Number(o.firstSeen)||0;
+}
+function recentOrders(){
+  /* 后端已经按真实下单时间给了 7 天窗口（recentOrders）。只有它完全缺失时才退回全量，
+     而且这里再按 orderAt 裁一次 —— 旧版「窗口为空就退回全量」，等于把历史单又请回来了。 */
+  const list = (Array.isArray(state.recentOrders) && state.recentOrders.length)
+    ? state.recentOrders : state.orders;   // 下面的 orderAt 过滤保证不会漏出窗口外的单
+  const cutoff = Date.now() - 7*86400000;
+  return list.filter(o => orderAt(o) >= cutoff || o.star)
+    .sort((a,b)=> (orderAt(b) - orderAt(a))
+      || String(b.no||b.orderNo||b.id||'').localeCompare(String(a.no||a.orderNo||a.id||'')));
+}
+/* —— 与手机版 OrderPane 对齐的取值与文案（两端必须同一口径）—— */
+/** 顾客手机尾号 4 位：与手机版 Phone.tail 同规则（美团不能取虚拟号分机号） */
+function phoneTail(raw){
+  const s = String(raw==null?'':raw).trim();
+  if(!s) return '';
+  const k = s.indexOf('手机尾号');
+  if(k >= 0){ const d = s.slice(k+4).replace(/\D/g,''); if(d.length >= 4) return d.slice(-4); }
+  const m = s.match(/\d{7,}/);
+  if(m) return m[0].slice(-4);
+  const d = s.replace(/\D/g,'');
+  return d.length > 4 ? d.slice(-4) : d;
+}
+/** 预计送达统一成「14:55」（手机版 shortEta 同款；取不到返回空，不编） */
+function shortEta(eta){
+  let t = String(eta==null?'':eta).trim();
+  if(!t || /^0+$/.test(t)) return '';
+  if(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(t)) return t.slice(11,16);
+  if(/^\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(t)) return t.slice(6,11);
+  if(/^\d{2}:\d{2}(:\d{2})?$/.test(t)) return t.slice(0,5);
+  const m = t.match(/(\d{1,2}:\d{2})/);
+  if(m) return m[1];
+  return t.length > 10 ? t.slice(0,10) : t;
+}
+/** 售后/退货申请：优先用采集解析结果，没有就按手机版同一套词表判状态 */
+function isRefundOrder(o){
+  if(typeof o.refund === 'boolean') return o.refund;
+  const t = String(o.status||'').trim();
+  if(!t || t.length > 40) return false;
+  if(/退款成功|退款完成|已退款|已关闭|已撤销|已拒绝|售后完成|已处理/.test(t)) return false;
+  return /退款|退货|售后|投诉/.test(t);
+}
+/** 当日序号「#2」：平台序号优先，否则订单号后 4 位（手机版 seqText 同款） */
+function seqTextOf(o){
+  const n = Number(o.seq || o.dayseq) || 0;
+  if(n) return '#' + n;
+  const no = String(o.orderNo || '').trim();
+  return no.length >= 6 ? '#' + no.slice(-4) : '#—';
+}
+function copyToClipboard(t){
+  /* 复制到剪贴板：优先 Clipboard API；file:// 下若被拒，退回临时 textarea + execCommand */
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(t).then(()=>true).catch(()=>fallbackCopy(t));
+    }
+  } catch(e){}
+  return Promise.resolve(fallbackCopy(t));
+}
+function fallbackCopy(t){
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  } catch(e){ return false; }
+}
+function copyPlain(text, msg){
+  const t = String(text == null ? '' : text);
+  if(!t) return;
+  copyToClipboard(t).then(()=>toast(msg || ('已复制：' + t.slice(0,30))));
+}
+
+function itemsOf(o){
+  /* v2.5 起订单来自平台接口，items 里每件商品自带真实件数，直接用。
+     旧台账只有一整条 productName，才走下面的文字拆分。 */
+  if (Array.isArray(o.items) && o.items.length) {
+    return o.items.map(x => ({ name: String(x.name||''), qty: Number(x.qty)||1 }));
+  }
+  if (Array.isArray(o.productItems) && o.productItems.length) return o.productItems;
+  const name = String(o.productName||'').trim();
+  if (!name) return [];
+  /* 旧数据没有 productItems，只有一整条 productName。
+     两个坑：①商品名本身可能带「/」（如 2片/盒），所以只按「空格 / 空格」和「｜」拆；
+     ②拆分后无法确定每件商品各几件，qty 留 0（未知），绝不把订单总件数塞给第一条——
+     那是之前「1 个单品 3 件」显示成「×3 / ×1 / ×1」的根因。 */
+  const bySlash = name.split(/\s+\/\s+/).filter(Boolean);
+  const parts = (bySlash.length > 1 && bySlash.every(p => p.trim().charAt(0) === '['))
+    ? bySlash
+    : name.split(/\s*｜\s*/).filter(Boolean);
+  return parts.map(x => ({ name: x.trim(), qty: 0 }));
+}
+function itemsBlock(o){
+  const items = itemsOf(o);
+  if (!items.length) return '<div class="kv">'+kv('商品',o.productName)+'</div>';
+  const total = Number(o.qty) || items.reduce((n,x)=>n+(Number(x.qty)||1),0) || 1;
+  /* 每条商品的件数：
+     ① 解析到了该条 qty 就直接用；
+     ② 只有 1 个单品 → 件数就是订单总件数（平台原文案「共 1 个单品 / 3 件」）；
+     ③ 多个单品、且总件数正好等于条数 → 每条 1 件（「共 3 个单品 / 3 件」）；
+     ④ 其它情况（多单品但件数对不上）分摊不出来，留空不编造，底部有总件数。 */
+  const qtyOf = (it) => {
+    const q = Number(it.qty);
+    if (q > 0) return q;
+    if (items.length === 1) return total;
+    if (total === items.length) return 1;
+    return 0;
+  };
+  const rows = items.map(it=>{
+    const q = qtyOf(it);
+    // 数量不为 1 才红色加粗；1 件用普通灰，避免满屏红字
+    const cls = 'iqty' + (q > 1 ? ' hot' : '');
+    return '<div class="item"><span class="iname">'+esc(it.name)+'</span>'+
+      (q > 0 ? '<span class="'+cls+'" title="该商品件数">×'+q+'</span>' : '')+'</div>';
+  }).join('');
+  return '<div class="items" style="border-left:none;padding-left:0;margin-bottom:12px">'+
+    rows+
+    '<div class="item" style="border-bottom:none"><span class="iname" style="color:var(--sub)">共 '+items.length+' 个单品 / '+total+' 件</span></div>'+
+    '</div>';
+}
+function renderOrders(){
+  const rows = recentOrders();
+  const hs = document.getElementById('headSub');
+  if(hs){
+    const newN = rows.filter(o=>o.unread && !o.handled).length;
+    hs.textContent = '全部店铺 · ' + ((accounts && accounts.length) || 0) + ' 家 · ' + rows.length + ' 单' + (newN ? ' · 新 ' + newN : '');
+  }
+  if(!rows.length){ selectedOrder = null; $('#list').innerHTML='<div class="empty">近 7 日暂无订单</div>'; return; }
+  // 没选过、或选中的单已不在列表里 → 默认选中第一条，右侧详情一进来就有内容
+  if(!selectedOrder || !rows.some(o=>orderKey(o)===selectedOrder)) selectedOrder = orderKey(rows[0]);
+  if(orderShown > rows.length || orderShown < ORDER_PAGE) orderShown = Math.max(ORDER_PAGE, Math.min(orderShown, rows.length));
+  const slice = rows.slice(0, orderShown);
+  /* 卡片照手机版 OrderPane.orderCard：
+     第一行 顾客 · 尾号 + 老客/退货/预定单标签 + 右上金额（预计收入，缺了才用实付）+ ☆
+     第二行 平台角标 + 平台名 · 店铺 · #序号 + 右 预计送达；备注另起一行 */
+  const body = slice.map(o=>{
+    const key = orderKey(o);
+    const pk = pkey(o);
+    const info = platInfo(pk);
+    const amount = String(o.estimatedIncome||'').trim() || String(o.actualPaid||'').trim();
+    const tail = String(o.tail||'').trim() || phoneTail(o.phone);
+    const who = (String(o.customer||'').trim() || '（未留姓名）') + (tail ? ' · ' + tail : '');
+    const oldN = Number(o.times) || 0;
+    const refund = isRefundOrder(o);
+    const eta = shortEta(o.eta);
+    const note = String(o.note||'').trim();
+    const meta = (info.label || '') + ' · ' + (String(o.storeName||'').trim() || '—') + ' · ' + seqTextOf(o);
+    return '<div class="ocard'+(selectedOrder===key?' sel':'')+(o.handled?' done':'')+(o.unread?' new':'')+'" data-open="'+esc(key)+'">'+
+      '<span class="stripe"></span>'+
+      '<div class="obody">'+
+        '<div class="r1">'+
+          '<span class="who" title="'+esc(who)+'">'+esc(who)+'</span>'+
+          (oldN>1?'<span class="otag old">下单 '+oldN+' 次</span>':'')+
+          (refund?'<span class="otag refund">退货申请</span>':'')+
+          (o.isReserve?'<span class="otag res">预定单</span>':'')+
+          (o.demo?'<span class="otag dim">演示</span>':'')+
+          (o.handled?'<span class="otag ok">已处理</span>':'')+
+          '<span class="amt" title="预计收入（平台结算给商家的金额）">'+(amount?'¥'+esc(amount):'—')+'</span>'+
+          '<button class="star'+(o.star?' on':'')+'" data-star="'+esc(key)+'" title="'+(o.star?'取消收藏':'收藏：7 天后仍保留这一单')+'">'+(o.star?'★':'☆')+'</button>'+
+        '</div>'+
+        '<div class="r2">'+platDot(pk)+
+          '<span class="meta" title="'+esc(meta)+'">'+esc(meta)+'</span>'+
+          (eta?'<span class="eta" title="预计送达">预计 '+esc(eta)+'</span>':'')+
+        '</div>'+
+        (note?'<div class="noteline">备注：'+esc(note)+'</div>':'')+
+      '</div>'+
+    '</div>';
+  }).join('');
+  const more = rows.length > slice.length
+    ? '<button class="morebtn" data-more="1">加载更多（还有 '+(rows.length-slice.length)+' 单）</button>' : '';
+  $('#list').innerHTML = '<div class="olist">'+body+'</div>' + more;
+}
+
+/* —— 右侧详情：字段、顺序、文案与手机版 OrderPane.fillDetail 对齐 —— */
+function renderDetail(){
+  const box = $('#detail');
+  const o = state.orders.find(x=>orderKey(x)===selectedOrder);
+  if(current!=='order' || !o || front){ box.classList.remove('on'); box.innerHTML=''; return; }
+  box.classList.add('on');
+  const pk = pkey(o);
+  const info = platInfo(pk);
+  const tail = String(o.tail||'').trim() || phoneTail(o.phone);
+  const etaRaw = String(o.eta||'').trim();
+  const refund = isRefundOrder(o);
+  const oldN = Number(o.times) || 0;
+  const dist = String(o.dist||'').trim();
+  const addrFull = o.address || (o.addrHidden ? '平台已隐藏（订单完成后不再返回）' : '');
+  const row = (k, v, cls, attr)=> '<div class="k">'+k+'</div><div class="'+(cls||'v')+'"'+(attr||'')+'>'+esc(v||'—')+'</div>';
+  const no = String(o.orderNo||'').trim();
+  box.innerHTML = '<button class="close" id="detailClose" title="关闭详情">×</button><h3>订单详情</h3>'+
+    '<div class="dhead"><span class="dseq">'+esc(seqTextOf(o))+'</span></div>'+
+    '<div class="subline">'+esc(info.label)+' · '+esc(o.storeName||'')+' · '+esc(o.time||'')+'</div>'+
+    '<div class="dgroup"><div class="gt">订单信息</div><div class="kv">'+
+      row('订单号', no||'—', no?'v copyval':'v', no?' data-copy="'+esc(no)+'" title="点一下复制"':'')+
+      row('下单时间', o.time||'—')+
+      (etaRaw ? row('预计送达', etaRaw) : '')+
+      (oldN>1 ? row('老客', '本店累计下单 '+oldN+' 次') : '')+
+      (refund ? row('售后', String(o.refundText||'').trim() || '有退款 / 退货申请', 'v red') : '')+
+    '</div></div>'+
+    '<div class="dgroup"><div class="gt">金额</div><div class="kv">'+
+      '<div class="k">实付</div><div class="v accent dphone">'+esc(o.actualPaid ? '¥'+o.actualPaid : '—')+'</div>'+
+      '<div class="k">预计收入</div><div class="v">'+esc(o.estimatedIncome ? '¥'+o.estimatedIncome : '—')+'</div>'+
+      row('合计数量', (Number(o.qty)||1)+' 件')+
+      (o.barcode ? row('条码', o.barcode) : '')+
+    '</div></div>'+
+    '<div class="dgroup"><div class="gt">商品明细</div>'+itemsBlock(o)+'</div>'+
+    '<div class="dgroup"><div class="gt">顾客信息</div><div class="kv">'+
+      row('顾客', (String(o.customer||'').trim()||'—') + (tail ? ' · '+tail : ''))+
+      row('电话', o.phone||'—', 'v dphone'+(o.phone?' copyval':''), o.phone?' data-copy="'+esc(o.phone)+'" title="点一下复制"':'')+
+      row('地址', addrFull ? (addrFull + (dist ? '　'+dist : '')) : '—', 'v'+(addrFull?' copyval':''), addrFull?' data-copy="'+esc(addrFull)+'" title="点一下复制"':'')+
+      row('备注', String(o.note||'').trim() || '无')+
+    '</div></div>'+
+    '<div class="dacts">'+
+      '<button class="btn" id="detailCopy">复制信息（去发单）</button>'+
+      (o.handled ? '' : '<button class="btn" id="detailDone">已处理</button>')+
+      '<button class="btn pri" id="detailGo">去平台处理</button>'+
+    '</div>';
+}
+function kv(k,v,hot){ return '<div class="k">'+k+'</div><div class="'+(hot?'v hot':'v')+'">'+esc(v||'—')+'</div>'; }
+
+function msgKeyOf(m){ return 'm:'+m.storeId+':'+(m.from||'')+':'+(m.content||m.preview||'').slice(0,30)+':'+(m.timeText||''); }
+/* 时间文本 → 毫秒。老台账/解析失败的消息只有 timeText（"11/06"、"10/15"、
+   "11-27 21:51:43"、"今天 10:02"），不解析就只能退回入库时间，7 月消息会一直顶在最前。 */
+function parseAt(text){
+  const s=String(text||'').replace(/\s+/g,' ').trim();
+  if(!s) return 0;
+  const now=new Date();
+  const at=(y,mo,d,h,mi,se)=>new Date(y,mo-1,d,h||0,mi||0,se||0).getTime();
+  const tail='(?:\\s+(\\d{1,2}):(\\d{2})(?::(\\d{2}))?)?';
+  let m=s.match(new RegExp('^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})'+tail));
+  if(m) return at(+m[1],+m[2],+m[3],+m[4],+m[5],+m[6]);
+  m=s.match(new RegExp('^(\\d{4})年(\\d{1,2})月(\\d{1,2})日'+tail));
+  if(m) return at(+m[1],+m[2],+m[3],+m[4],+m[5],+m[6]);
+  const pick=(mo,d,mm)=>{
+    const y=now.getFullYear();
+    const t=at(y,mo,d,+mm[3],+mm[4],+mm[5]);
+    return t>now.getTime()+86400000?at(y-1,mo,d,+mm[3],+mm[4],+mm[5]):t;
+  };
+  m=s.match(new RegExp('^(\\d{1,2})[-/](\\d{1,2})'+tail));
+  if(m) return pick(+m[1],+m[2],m);
+  m=s.match(new RegExp('^(\\d{1,2})月(\\d{1,2})日'+tail));
+  if(m) return pick(+m[1],+m[2],m);
+  m=s.match(/^(今天|昨天|前天)\s*(?:(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if(m){
+    const back=m[1]==='今天'?0:m[1]==='昨天'?1:2;
+    return at(now.getFullYear(),now.getMonth()+1,now.getDate()-back,+m[2],+m[3],+m[4]);
+  }
+  m=s.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if(m){
+    const t=at(now.getFullYear(),now.getMonth()+1,now.getDate(),+m[1],+m[2],+m[3]);
+    return t>now.getTime()+60000?t-86400000:t;
+  }
+  return 0;
+}
+/* 消息「真实发送时间」：ts（采集端解析好的） → timeText 解析 → 入库时间 */
+function msgAt(m){
+  const ts = Number(m && m.ts) || 0;
+  if (ts > 0) return ts > 1e12 ? ts : ts * 1000;
+  return parseAt(m && m.timeText) || (Number(m && m.firstSeen) || 0);
+}
+/* 京东 IM 会把「您有0条新订单」「总账号」这类系统计数当成会话行解析出来，
+   不是顾客说的话，列表里不该出现。 */
+function junkMsg(m){
+  const a=String((m&&m.from)||'').trim(), b=String((m&&m.content)||(m&&m.preview)||'').trim();
+  if(/您有\s*\d+\s*条新订单/.test(a+b)) return true;
+  if(a==='总账号'||b==='总账号') return true;
+  return false;
+}
+function recentMsgs(){
+  // 只展示真正发生在近 7 天的消息
+  const cutoff = Date.now() - 7*86400000;
+  return unhandled('messages').filter(m => msgAt(m) >= cutoff && !junkMsg(m));
+}
+function groupedMessages(){
+  const rows = recentMsgs();
+  const groups = new Map();
+  /* 消息按「组」聚合：同店 + 同一位顾客 = 1 组（跟一个人的聊天只算一组）。
+     idx 记的是台账里的入库顺序，用来给同一分钟内、时间戳完全相同的几条气泡定序，
+     不然每次刷新它们的前后关系都会抖。 */
+  rows.forEach((m, i) => {
+    const who = m.user || m.from || '未知';
+    const gk = m.storeId + '|' + who;
+    if (!groups.has(gk)) groups.set(gk, { who, items: [], total: 0, lastAt: 0 });
+    const g = groups.get(gk);
+    g.items.push({ m, i });
+    g.total++;
+    g.lastAt = Math.max(g.lastAt, msgAt(m));
+  });
+  return [...groups.values()].map(g => {
+    g.items.sort((a, b) => (msgAt(b.m) - msgAt(a.m)) || (b.i - a.i));
+    const all = g.items.map(x => x.m);          // 组内按时间倒序，最近的在前
+    const shown = all.slice(0, 5);              // 卡片只展开最近 5 条
+    return { head: shown[0], items: shown, total: g.total, lastAt: g.lastAt,
+             keys: all.map(msgKeyOf) };         // keys 用整组：点「已处理」要一次清掉这个会话
+  }).sort((a, b) => (b.lastAt - a.lastAt)
+    || String(msgKeyOf(b.head)).localeCompare(String(msgKeyOf(a.head))));
+}
+function renderMessages(){
+  const groups = groupedMessages();
+  const hs = document.getElementById('headSub');
+  if(hs){
+    const un = groups.filter(g=>g.items.some(x=>x.unread)).length;
+    hs.textContent = '全部店铺 · ' + ((accounts && accounts.length) || 0) + ' 家 · ' + groups.length + ' 个会话' + (un ? ' · ' + un + ' 未读' : '');
+  }
+  if(!groups.length){ $('#list').innerHTML='<div class="empty">暂无新消息</div>'; return; }
+  // 平台会话列表里「门店新客」这类是标签，不是聊天正文；不能拿它冒充消息内容
+  const isLabel = (x) => {
+    const c = String(x.content||x.preview||'').trim();
+    return !c || /^(门店新客|新客|系统提示|平台通知|已读|未读)$/.test(c);
+  };
+  $('#list').innerHTML = groups.map(g=>{
+    const m = g.head;
+    const real = g.items.filter(x=>!isLabel(x));
+    const body = real.length
+      ? real.map(x=>{
+          const mine = x.mine === true || x.mine === 1;
+          return '<div class="msgline">'+
+            '<span class="mflag '+(mine?'mine':'guest')+'">'+(mine?'我':'客')+'：</span>'+
+            '<span class="mtext">'+esc(x.content||x.preview||'')+'</span>'+
+            '<span class="mtime">'+esc(x.timeText||'')+'</span></div>';
+        }).join('')
+      : '<div class="msgline"><span class="mtext" style="color:var(--sub)">'+
+          '平台会话列表只给了「'+esc(String(m.content||m.preview||'新消息'))+'」，没有聊天正文。'+
+          '点「打开后台回复」进会话查看（程序不自动点会话）</span></div>';
+    return '<div class="card" data-msgkeys="'+esc(g.keys.join(','))+'"><div class="row1">'+
+      (g.items.some(x=>x.unread)?'<span class="dot" title="新消息"></span>':'')+
+      platBadge(pkey(m))+'<b>'+esc(m.storeName)+'</b>'+
+      (m.unread?'<span class="tag">未读 '+m.unread+'</span>':'')+
+      (g.total>1?'<span class="tag">'+g.total+' 条</span>':'')+
+      '<span class="time">'+esc(g.items[0].timeText||'')+'</span></div>'+
+      '<div class="msgcard"><div class="who">'+esc(m.user||m.from||'—')+'</div>'+
+      '<div class="body">'+body+'</div></div>'+
+      '<div class="acts"><button class="btn" data-done="'+esc(g.keys.join(','))+'">已处理</button>'+
+      '<button class="btn pri" data-go="'+esc(m.storeId)+'">打开后台回复</button></div></div>';
+  }).join('');
+}
+
+/* 「复制发单」只给骑手要的四样：顾客；电话；地址；备注（与手机端一致）。
+   以前的整段（单号/平台/门店/金额…）粘给跑腿他还要自己挑地址，反而更慢。
+   电话只要真能拨的：美团常给「手机尾号9186」、淘宝是「136****2271」——这类一律不写。 */
+function realPhone(raw){
+  const s = String(raw||'').replace(/\s+/g,' ').trim();
+  if(!s) return '';
+  const m = s.match(/\d{7,}(?:\s*[,，_转]\s*\d{1,6})*/g);
+  if(!m) return '';
+  for(const g of m){ const v=g.replace(/\s+/g,''); if(v.indexOf('*')<0) return v; }
+  return '';
+}
+function copyInfo(o){
+  /* 与手机版 copyText 同一格式：姓名 / 电话 / 地址 / 备注各占一行，不带金额商品 */
+  const parts = [];
+  if(o.customer) parts.push(String(o.customer).trim());
+  const ph = realPhone(o.phone);
+  if(ph) parts.push(ph);
+  const addr = o.address || (o.addrHidden ? '平台已隐藏' : '');
+  if(addr) parts.push(String(addr).trim());
+  if(o.note) parts.push('备注：' + String(o.note).trim());
+  const text = parts.join('\n');
+  copyPlain(text, '已复制：姓名 / 电话 / 地址 / 备注');
+}
+
+/* —— 语音播报（系统中文语音，不点平台、不回复） —— */
+/* 程序自带提示音：不依赖 Windows 通知/专注助手，也不依赖系统有没有装中文语音包。
+   用 Web Audio 现场合成一声"叮"，零外链、零资源文件。 */
+let alertAudio = null;
+/* 三种内置提示音：点设置里的「提醒铃声」循环切换，试听即时生效。
+   电脑端不依赖 Windows 通知/专注助手，也不读系统铃声，纯 Web Audio 现场合成。 */
+const RING_KINDS = ['clear','soft','twin'];
+const RING_LABELS = { clear:'清脆叮', soft:'柔和叮', twin:'双音提示' };
+let ringKind = 'clear';
+try { const k = localStorage.getItem('wb_ring'); if (RING_LABELS[k]) ringKind = k; } catch(e){}
+function chime(){
+  try{
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if(!AC) return;
+    if(!alertAudio) alertAudio = new AC();
+    if(alertAudio.state === 'suspended') alertAudio.resume();
+    const t = alertAudio.currentTime;
+    const notes = ringKind === 'twin' ? [880,1174] : [ringKind === 'soft' ? 784 : 1046];
+    const vol = ringKind === 'soft' ? 0.20 : 0.34;
+    notes.forEach((freq,i)=>{
+      const o = alertAudio.createOscillator(), g = alertAudio.createGain();
+      const s = t + i * 0.18;
+      o.type = 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, s);
+      g.gain.exponentialRampToValueAtTime(vol, s + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, s + 0.28);
+      o.connect(g); g.connect(alertAudio.destination);
+      o.start(s); o.stop(s + 0.3);
+    });
+  }catch(e){}
+}
+/** 播报次数 1/2/3：每次读 localStorage，设置里改完立刻生效 */
+function speakTimes(){
+  try {
+    const n = parseInt(localStorage.getItem('wb_speak_times') || '1', 10);
+    return (n >= 1 && n <= 3) ? n : 1;
+  } catch(e){ return 1; }
+}
+
+/* 语音链路留痕：说没说、说没说出来，都写进主进程日志（设置里「采集诊断日志」能看）。
+   用户反馈「只有滴滴一声」时，能分清是没喊、喊了但引擎没出声、还是音色不对。 */
+function rlog(){
+  try{
+    const s = Array.prototype.map.call(arguments, (x)=>String(x)).join(' ');
+    if(window.wb && window.wb.rlog) window.wb.rlog(s);
+  }catch(e){}
+}
+
+/* 中文音色：Windows 上 Chromium 会同时列出英文和中文音色，
+   不点名的话中文会被英文音色按字母念出来（听不清、像乱码）。
+   getVoices() 在页面刚起来时常常是空数组，必须等 voiceschanged 再取一次。 */
+let voiceList = [];
+function readVoices(){
+  try{
+    const vs = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    if(vs && vs.length) voiceList = vs;
+  }catch(e){}
+  return voiceList;
+}
+function pickZhVoice(){
+  const vs = readVoices() || [];
+  return vs.find(v=>/^zh[-_]?CN/i.test(String(v.lang||'')))
+      || vs.find(v=>/^zh/i.test(String(v.lang||'')))
+      || vs.find(v=>/Huihui|Xiaoxiao|Kangkang|Yaoyao|Chinese|中文/i.test(String(v.name||'')+String(v.lang||'')))
+      || null;
+}
+try{
+  if('speechSynthesis' in window){
+    readVoices();
+    if(window.speechSynthesis.addEventListener) window.speechSynthesis.addEventListener('voiceschanged', readVoices);
+    else window.speechSynthesis.onvoiceschanged = readVoices;
+    rlog('[speech] init voices=' + readVoices().length + ' zh=' + (pickZhVoice()?pickZhVoice().name:'none'));
+  } else {
+    rlog('[speech] unsupported');
+  }
+}catch(e){ rlog('[speech] init-err ' + (e&&e.message||e)); }
+
+/* 旧版固定写法是「先 cancel() 再 speak()」——Chromium 有已知缺陷：
+   cancel 之后立刻 speak，这句会被直接吞掉（pending 里清不干净）。
+   现场表现就是用户说的「只有滴滴一声，没有人声」。
+   现在：只有真的正在说话时才打断，并且打断后隔 120ms 再说。 */
+let speakTicket = 0;
+function speak(text, keepQueue){
+  if(!voiceOn || !text) return;
+  try{
+    const S = window.speechSynthesis;
+    if(!S) return;
+    const fire = ()=>{
+      const ticket = ++speakTicket;
+      try{
+        const u = new SpeechSynthesisUtterance(String(text));
+        const v = pickZhVoice();
+        if(v) u.voice = v;
+        u.lang = (v && v.lang) || 'zh-CN';
+        u.rate = 1.0;
+        u.volume = 1;
+        let started = false;
+        u.onstart = ()=>{ started = true; rlog('[speech] start ' + String(text).slice(0,24)); };
+        u.onerror = (e)=>{ rlog('[speech] error ' + ((e&&e.error)||'?') + ' ' + String(text).slice(0,24)); };
+        u.onend = ()=>{ if(!started) rlog('[speech] end-without-start ' + String(text).slice(0,24)); };
+        try{ if(S.paused) S.resume(); }catch(e){}
+        S.speak(u);
+        setTimeout(()=>{
+          if(started || ticket !== speakTicket) return;
+          /* 1.5 秒还没出声：多半是「指定音色 + 引擎卡住」。去掉音色约束再念一次，
+             宁可重试一次，也不要用户只听到「叮」。 */
+          rlog('[speech] no-start-1.5s retry ' + String(text).slice(0,24));
+          try{
+            const u2 = new SpeechSynthesisUtterance(String(text));
+            u2.lang = 'zh-CN'; u2.rate = 1.0; u2.volume = 1;
+            u2.onstart = ()=>{ rlog('[speech] retry-start ' + String(text).slice(0,24)); };
+            u2.onerror = (e)=>{ rlog('[speech] retry-error ' + ((e&&e.error)||'?')); };
+            S.speak(u2);
+          }catch(e){}
+        }, 1500);
+      }catch(e){ rlog('[speech] throw ' + String(e&&e.message||e)); }
+    };
+    if(!keepQueue && (S.speaking || S.pending)){ S.cancel(); setTimeout(fire, 120); }
+    else fire();
+  }catch(e){}
+}
+function speakN(text, n){
+  if(!voiceOn || !text) return;
+  n = Math.max(1, Number(n)||1);
+  for(let i=0;i<n;i++) speak(text, i>0);
+}
+$('#voiceBtn').addEventListener('click',()=>{
+  voiceOn = !voiceOn;
+  try { localStorage.setItem('wb_voice', voiceOn?'1':'0'); } catch(e){}
+  $('#voiceBtn').classList.toggle('on',voiceOn);
+  if(voiceOn) speak('语音播报已开启'); else { try{window.speechSynthesis.cancel();}catch(e){} }
+});
+$('#voiceBtn').classList.toggle('on',voiceOn);
+
+function setTab(tab){
+  cancelEdit();                 // 切页 = 离开编辑场景，未保存的改名/排序直接作废
+  current=tab; selectedOrder=null; orderShown=ORDER_PAGE;
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('on',t.dataset.tab===tab));
+  $('#statOrder').classList.toggle('on',tab==='order');
+  $('#statMsg').classList.toggle('on',tab==='msg');
+  syncRailNav();
+  render();
+}
+function render(){
+  /* 侧栏数字必须和列表一致：都按 7 天窗口算，否则会出现「显示 9 单、列表只有 7 单」。
+     消息数按**会话组**算（一个顾客聊 10 句也只算 1 组），跟手机端同一口径。 */
+  const h1 = document.querySelector('.head h1');
+  if(h1) h1.textContent = current === 'order' ? '订单' : '消息';
+  $('#orderCount').textContent = recentOrders().length;
+  $('#msgCount').textContent = groupedMessages().length;
+  (current==='order'?renderOrders:renderMessages)();
+  renderDetail(); renderSummary();
+}
+document.querySelector('.tabs').addEventListener('click',e=>{
+  const tab=e.target.closest('.tab'); if(tab) setTab(tab.dataset.tab);
+});
+document.querySelector('.stat').addEventListener('click',e=>{
+  const tab=e.target.closest('[data-tab]'); if(tab) setTab(tab.dataset.tab);
+});
+$('#list').addEventListener('click',async e=>{
+  const more=e.target.closest('[data-more]');
+  if(more && current==='order'){ orderShown += ORDER_PAGE; renderOrders(); return; }
+  const star=e.target.closest('[data-star]');
+  if(star && current==='order'){
+    const key=star.dataset.star;
+    const o=state.orders.find(x=>orderKey(x)===key);
+    if(o){
+      const on=!o.star;
+      try{ const r=await window.wb.setStar('order', key, on); if(r && r.ok===false) throw new Error('fail'); o.star=on; }
+      catch(err){ toast('收藏失败，请重试'); return; }
+      renderOrders();
+    }
+    e.stopPropagation();
+    return;
+  }
+  const card=e.target.closest('[data-open]');
+  if(card && current==='order'){
+    selectedOrder = (selectedOrder===card.dataset.open) ? null : card.dataset.open;
+    const o = state.orders.find(x=>orderKey(x)===card.dataset.open);
+    if(o && o.unread){ await window.wb.markRead('order', orderKey(o)); o.unread=0; }
+    render();
+    return;
+  }
+  const done=e.target.closest('[data-done]');
+  const go=e.target.closest('[data-go]');
+  if(done){
+    const keys = done.dataset.done.split(',');
+    if(keys.length>1) await window.wb.markMany('msg', keys); else await window.wb.mark('msg', keys[0]);
+    render();
+  }
+  if(go){ await window.wb.promote(go.dataset.go, 'msg'); }
+  // 点消息卡片正文消红点；按钮（已处理/打开后台）走各自逻辑，不在这里重复处理
+  const mc=e.target.closest('[data-msgkeys]');
+  if(mc && current==='msg' && !e.target.closest('button')){
+    const keys=mc.dataset.msgkeys.split(',').filter(Boolean);
+    if(keys.length){
+      await window.wb.markRead('msg', keys);
+      for(const k of keys){ const m=state.messages.find(x=>msgKeyOf(x)===k); if(m) m.unread=0; }
+      render();
+    }
+  }
+});
+$('#detail').addEventListener('click',async e=>{
+  const o = state.orders.find(x=>orderKey(x)===selectedOrder);
+  if(!o) return;
+  const cp = e.target.closest('[data-copy]');
+  if(cp){ copyPlain(cp.dataset.copy, '已复制：' + String(cp.dataset.copy).slice(0,28)); return; }
+  if(e.target.closest('#detailClose')){ selectedOrder=null; renderOrders(); renderDetail(); return; }
+  if(e.target.closest('#detailCopy')){ copyInfo(o); return; }
+  if(e.target.closest('#detailDone')){ await window.wb.mark('order',orderKey(o)); selectedOrder=null; render(); return; }
+  if(e.target.closest('#detailGo')){ await window.wb.promoteOrder(o.storeId); }
+});
+
+/* —— 店铺编辑：改名 + 拖拽排序 + 删除 —— */
+/* 编辑态是「临时」的：点开编辑后只要去看了别的东西（切 tab、进平台页、点空白），
+   就自动撤销，不留下一个还在等保存的输入框 —— 用户的原话是
+   「点击编辑后，未编辑浏览其他页面，则编辑自动撤销」。 */
+function cancelEdit(){
+  if(!editing) return;
+  editing=false;
+  document.body.classList.remove('editing');
+  loadAccounts();
+}
+$('#editBtn').addEventListener('click',()=>{ editing=true; document.body.classList.add('editing'); renderAccounts(); });
+$('#editCancel').addEventListener('click',()=>{ editing=false; document.body.classList.remove('editing'); loadAccounts(); });
+/* 编辑态下点到编辑区以外就撤销。用冒泡阶段，先让「保存/取消/删除」自己的监听跑完 */
+document.addEventListener('click',(e)=>{
+  if(!editing) return;
+  if(e.target.closest('#accounts') || e.target.closest('#editBar') || e.target.closest('#editBtn')) return;
+  if(e.target.closest('.modal')) return;
+  cancelEdit();
+});
+$('#editDone').addEventListener('click',async()=>{
+  document.querySelectorAll('.rename').forEach(inp=>{
+    const a=accounts[Number(inp.dataset.idx)]; if(a) a.name=inp.value.trim()||a.name;
+  });
+  const r=await window.wb.saveAccounts(accounts.map(a=>({id:a.id,name:a.name})));
+  if(!r || !r.ok){ alert((r&&r.error)||'保存失败'); return; }
+  editing=false; document.body.classList.remove('editing'); await loadAccounts();
+});
+$('#accounts').addEventListener('click',e=>{
+  if(editing){
+    const del=e.target.closest('[data-del]');
+    if(del){ openDelete(del.dataset.del); }
+    return;
+  }
+  const el=e.target.closest('[data-store]'); if(el) window.wb.promote(el.dataset.store,'home');
+});
+
+/* 删除店铺：必须手打「确定删除<店名>」。
+   这个动作会一并删掉该店的登录分区（否则下一家分到同一分区会「不用登录直接进上一家」），
+   误删无法恢复 —— 打字确认是唯一能让人停下来看一眼店名的办法。 */
+let delTarget=null;
+function openDelete(id){
+  const a=accounts.find(x=>x.id===id);
+  if(!a) return;
+  delTarget=a;
+  $('#delWarn').innerHTML='会同时删掉这家店的登录状态（下次要重新登录），无法恢复。<br><br>'+
+    '确认请完整输入：<b style="color:var(--danger)">确定删除'+esc(a.name)+'</b>';
+  $('#delInput').value='';
+  $('#delInput').placeholder='确定删除'+a.name;
+  $('#delModal').classList.add('on');
+  setTimeout(()=>{ try{ $('#delInput').focus(); }catch(e){} },50);
+}
+$('#delCancel').addEventListener('click',()=>{ $('#delModal').classList.remove('on'); delTarget=null; });
+$('#delInput').addEventListener('keydown',e=>{ if(e.key==='Enter') $('#delOk').click(); });
+$('#delOk').addEventListener('click',async()=>{
+  if(!delTarget) return;
+  const typed=$('#delInput').value.trim().replace(/\s+/g,'');
+  const want=('确定删除'+delTarget.name).replace(/\s+/g,'');
+  if(typed!==want){ toast('输入不一致，删除已取消'); $('#delModal').classList.remove('on'); delTarget=null; return; }
+  const nm=delTarget.name;
+  const r=await window.wb.removeAccount(delTarget.id);
+  $('#delModal').classList.remove('on'); delTarget=null;
+  if(!r || !r.ok){ toast('删除失败：'+((r&&r.error)||'未知原因')); return; }
+  editing=false; document.body.classList.remove('editing');
+  await loadAccounts();
+  toast('已删除「'+nm+'」');
+});
+$('#accounts').addEventListener('input',e=>{
+  const inp=e.target.closest('.rename'); if(!inp) return;
+  const a=accounts[Number(inp.dataset.idx)]; if(a){ a.name=inp.value; renderRailStores(); }
+});
+$('#accounts').addEventListener('dragstart',e=>{
+  const row=e.target.closest('[data-idx]'); if(!row) return;
+  dragId=Number(row.dataset.idx); e.dataTransfer.effectAllowed='move';
+});
+$('#accounts').addEventListener('dragover',e=>{
+  if(dragId===null) return;
+  const row=e.target.closest('[data-idx]'); if(!row) return;
+  e.preventDefault();
+  document.querySelectorAll('.account').forEach(x=>x.classList.remove('dragover'));
+  row.classList.add('dragover');
+});
+$('#accounts').addEventListener('drop',e=>{
+  if(dragId===null) return;
+  const row=e.target.closest('[data-idx]'); if(!row) return;
+  e.preventDefault();
+  const to=Number(row.dataset.idx);
+  if(dragId!==to){ const [moved]=accounts.splice(dragId,1); accounts.splice(to,0,moved); }
+  dragId=null; renderAccounts(); renderRailStores();
+});
+$('#accounts').addEventListener('dragend',()=>{ dragId=null; document.querySelectorAll('.account').forEach(x=>x.classList.remove('dragover')); });
+$('#railStores').addEventListener('click',e=>{
+  const el=e.target.closest('[data-store]'); if(el) window.wb.promote(el.dataset.store,'home');
+});
+
+$('#addAccount').addEventListener('click',()=>{ $('#modal').classList.add('on'); });
+$('#cancelAdd').addEventListener('click',()=>{ $('#modal').classList.remove('on'); });
+$('#saveAdd').addEventListener('click',async()=>{
+  const name=$('#fName').value.trim();
+  if(!name){ alert('请填写店铺名称'); return; }
+  const r=await window.wb.addAccount({ platform:$('#fPlatform').value, name, username:$('#fUser').value.trim() });
+  if(!r.ok){ alert(r.error||'添加失败'); return; }
+  $('#modal').classList.remove('on');
+  $('#fName').value=''; $('#fUser').value='';
+  await loadAccounts();
+});
+
+window.wb.onFront(p=>{
+  front = !!(p && p.id);
+  document.body.classList.toggle('front', front);
+  if(front) document.body.classList.add('collapsed');
+  /* 置前的网页是原生层，会盖住任何还开着的弹窗：只留一层看不见的遮罩挡住左栏点击。
+     进店这一下就把弹窗全收掉，别让「没关设置」变成「整个窗口点不动」。 */
+  if(front) closeAllModals();
+  syncRail(); renderDetail();
+});
+window.wb.onLedger(d=>{ state=d; render(); updateCounts(); syncRuntime(); });
+/* 采集状态只用一个圆点表示（绿=连通、黄=正在抓、灰=还没跑、红=出错），
+   具体数字全部放进 title，鼠标停上去才看 —— 侧栏不再出现任何常驻说明文字。 */
+function setCollect(state, tip){
+  const el=document.getElementById('collectStat');
+  if(!el) return;
+  el.dataset.state=state;
+  el.title=tip||'';
+}
+/* 手动抓取 / 新店首次补历史的进度条。
+   之前的做法只改一个 ⓘ 圆点的 title —— 鼠标不悬停根本不知道抓完没，这就是用户反馈的
+   「我现在都不知道抓取完了没」。现在改成主区域上方一条真实进度条：第几个店、在干什么、
+   百分之几，抓完把每个店抓到多少单都列出来，「0 单」的标红（那就是漏抓）。 */
+const GB = { on: false, total: 1, items: [], target: 0, shown: 0, timer: null, t0: 0, done: false };
+/* 进度条里显示的店名后面跟平台名：账号里存的平台是内部 key（meituan/jd/eleme），
+   直接露出来是「一店 · meituan」，用户看不懂，统一换成中文。 */
+const PLAT_CN = { meituan: '美团', eleme: '淘宝闪购', jd: '京东', taobao: '淘宝', eleme_new: '淘宝闪购' };
+const platCn = (p) => PLAT_CN[String(p || '').toLowerCase()] || p || '';
+const gbPctOf = () => Math.round(GB.shown * 100);
+function gbPaint() {
+  const f = $('#gbFill'); if (!f) return;
+  f.style.width = (GB.shown * 100).toFixed(1) + '%';
+  $('#gbPct').textContent = gbPctOf() + '%';
+}
+function gbStart(total, title) {
+  GB.on = true; GB.total = Math.max(1, total || 1); GB.items = [];
+  GB.target = 0; GB.shown = 0; GB.t0 = Date.now(); GB.done = false;
+  const bar = $('#grabBar'); if (!bar) return;
+  bar.classList.add('on');
+  $('#gbTitle').textContent = title || '正在补历史…';
+  $('#gbSub').textContent = '';
+  $('#gbList').innerHTML = '';
+  gbPaint();
+  clearInterval(GB.timer);
+  /* 每 220ms 往目标值靠一点：接口是一段一段报进度的，靠这个补间才不像卡住 */
+  GB.timer = setInterval(() => {
+    if (GB.done) return;
+    const gap = GB.target - GB.shown;
+    if (gap > 0.0015) GB.shown += gap > 0.05 ? gap * 0.14 : gap * 0.05;
+    if (GB.shown > GB.target) GB.shown = GB.target;
+    gbPaint();
+  }, 220);
+}
+function gbProg(i, pct, sub) {
+  if (!GB.on) return;
+  const t = (i + Math.max(0, Math.min(1, pct || 0))) / GB.total;
+  if (t > GB.target) GB.target = Math.min(0.995, t);
+  if (sub != null) $('#gbSub').textContent = sub;
+}
+function gbChip(i, label, state) {
+  if (!GB.on) return;
+  let el = document.getElementById('gbi' + i);
+  if (!el) {
+    el = document.createElement('span');
+    el.id = 'gbi' + i;
+    el.className = 'gb-item now';
+    $('#gbList').appendChild(el);
+  }
+  el.textContent = label;
+  el.className = 'gb-item' + (state === 'ok' ? ' ok' : state === 'bad' ? ' bad' : state === 'now' ? ' now' : '');
+}
+function gbFinish(p) {
+  if (!GB.on) return;
+  GB.done = true; clearInterval(GB.timer);
+  GB.target = 1; GB.shown = 1; gbPaint();
+  const res = (p && p.res) || [];
+  const o = res.reduce((a, x) => a + (x.orders || 0), 0);
+  const m = res.reduce((a, x) => a + (x.messages || 0), 0);
+  const fails = res.filter((x) => !x.ok);
+  const sec = Math.max(1, Math.round(((p && p.ms) || (Date.now() - GB.t0)) / 1000));
+  const dur = sec >= 60 ? (Math.floor(sec / 60) + ' 分 ' + (sec % 60) + ' 秒') : (sec + ' 秒');
+  $('#gbTitle').textContent = '抓取完成 · 用时 ' + dur;
+  $('#gbSub').textContent = '共 ' + o + ' 单 / ' + m + ' 条消息 · '
+    + (fails.length ? fails.length + ' 个店一条没抓到（下面标红）' : '全部店铺都有数据');
+  $('#gbList').innerHTML = '';
+  res.forEach((x, i) => {
+    gbChip(i, (x.name || x.id) + ' · ' + platCn(x.platform) + '  ' + (x.orders || 0) + '单/' + (x.messages || 0) + '条',
+      x.ok ? 'ok' : 'bad');
+  });
+  setCollect(fails.length ? 'err' : 'ok', $('#gbTitle').textContent + ' · ' + $('#gbSub').textContent);
+}
+$('#grabBar').addEventListener('click', () => {
+  if (!GB.done) return;                 // 抓取中不让点掉，免得看不到进度
+  $('#grabBar').classList.remove('on');
+  GB.on = false;
+});
+/* 抓取事件：start = 开始这个店；step = 这个店走到哪一步；done = 这个店结束；
+   auto/autodone = 后台给新店补 7 天历史（没点按钮也会出现进度条）。 */
+window.wb.onGrab(p => {
+  try {
+    if (!p) return;
+    const nm = (p.name || '') + (p.platform ? ' · ' + platCn(p.platform) : '');
+    if (p.phase === 'start') {
+      if (!GB.on || GB.done) gbStart(p.total, '正在补近 7 天历史…');
+      GB.total = p.total || GB.total;
+      gbChip(p.i, nm + ' · 进行中…', 'now');
+      gbProg(p.i, 0.02, '第 ' + (p.i + 1) + '/' + p.total + ' 个店 · ' + nm + ' · 正在打开后台');
+      setCollect('run', '正在抓取 ' + nm + '（' + (p.i + 1) + '/' + p.total + '）');
+    } else if (p.phase === 'step') {
+      if (!GB.on) gbStart(p.total, '正在补近 7 天历史…');
+      gbChip(p.i, nm + ' · ' + (p.stage || ''), 'now');
+      gbProg(p.i, p.pct, '第 ' + (p.i + 1) + '/' + p.total + ' 个店 · ' + nm + ' · ' + (p.stage || ''));
+    } else if (p.phase === 'done') {
+      gbChip(p.i, nm + '  ' + (p.orders || 0) + '单/' + (p.messages || 0) + '条',
+        p.ok ? 'ok' : 'bad');
+      gbProg(p.i, 1, (p.ok ? '' : '（这个店一条都没抓到）') + '第 ' + (p.i + 1) + '/' + p.total + ' 个店完成');
+    } else if (p.phase === 'auto') {
+      gbStart(1, '新店首次补近 7 天历史…');
+      gbChip(0, nm + ' · 进行中…', 'now');
+      gbProg(0, 0.02, nm + ' · 第一次抓这个店，先补 7 天');
+    } else if (p.phase === 'autodone') {
+      gbFinish({ res: [p], ms: Date.now() - GB.t0 });
+    } else if (p.phase === 'finish') {
+      gbFinish(p);
+    }
+  } catch (e) {}
+});
+window.wb.onCollect(p=>{
+  // 圆点含义：抓到东西=绿；看了会话但没新东西=绿（已连通）；完全没响应=灰
+  try{
+    if(p&&p.account){
+      const t=new Date(p.at||Date.now());
+      const hh=String(t.getHours()).padStart(2,'0'), mm=String(t.getMinutes()).padStart(2,'0');
+      const nm=(p.account.name||'')+'（'+(p.account.platform||'')+'）';
+      const oc=p.orderCount||0, mc=p.msgCount||0, cc=p.convCount||0;
+      let got;
+      if (oc || mc) {
+        got = '抓到 '+oc+' 单 / '+mc+' 条';
+        if (cc && !mc) got += ' · 已看 '+cc+' 个会话无新消息';
+      } else if (cc) {
+        got = '已看 '+cc+' 个会话 · 本轮无新订单与消息';
+      } else {
+        got = '平台近 7 日无订单与消息（已连通）';
+      }
+      /* 累计口径也按「组」：一个顾客聊 10 句只算 1 组，跟手机端对齐 */
+      const tconv = (state.messages||[]).length ? groupedMessages().length : 0;
+      const tot = (p.totalOrders||tconv)
+        ? ' · 累计 '+(p.totalOrders||0)+' 单'+(tconv?(' / '+tconv+' 组消息'):'')
+        : '';
+      setCollect('ok','最近采集 '+nm+' '+hh+':'+mm+' · '+got+tot+
+        ((p.newOrders||p.newMessages)?' · 新增 '+(p.newOrders||0)+' 单 '+(p.newMessages||0)+' 条':''));
+    }
+  }catch(e){}
+  // 全量轮补的是历史，不响铃；新单/新消息统一走主进程 onAlert，避免重复播报。
+});
+/* 主进程的统一提醒入口：一声"叮" + 中文播报（订单两遍，消息一遍）。 */
+window.wb.onAlert && window.wb.onAlert(p=>{
+  showAlert(p);   /* 先画卡片：DOM 一帧就出来，不等系统通知 */
+  /* 次数由设置决定：铃声和语音都按 1/2/3 次来，不再固定"订单两遍、消息一遍" */
+  const times = speakTimes();
+  for (let i = 0; i < times; i++) setTimeout(chime, i * 900);
+  const t = String((p && p.title) || '');
+  const spoken = String((p && p.spokenText) || (t + '，' + String((p && p.body) || '')));
+  speakN(spoken, times);
+  try{
+    document.title = '🔔 ' + t;
+    clearTimeout(window.__alertTitleTimer);
+    window.__alertTitleTimer = setTimeout(()=>{ document.title = '外卖管家'; }, 6000);
+  }catch(e){}
+});
+window.wb.onError(p=>{ console.warn(p); });
+
+loadAccounts();
+window.wb.ledger().then(d=>{ state=d; render(); });
+// 角落显示版本号：用户核验「装的是不是这一版」不用再去翻安装包名
+try { window.wb.appInfo().then(i=>{ const el=document.getElementById('ver'); if(el&&i&&i.version) el.textContent='v'+i.version; }).catch(()=>{}); } catch(e) {}
+
+/* —— 演示数据：本机造单造消息，用于没真实单时验收界面；只写本地台账，不碰平台 —— */
+let demoOn = false;
+function toast(msg){
+  let el = document.getElementById('toast');
+  if(!el){ el=document.createElement('div'); el.id='toast'; el.className='toast'; document.body.appendChild(el); }
+  el.textContent = msg; el.classList.add('on');
+  clearTimeout(el._t); el._t = setTimeout(()=>el.classList.remove('on'), 2200);
+}
+function syncDemoBtn(){
+  const has = (state.orders||[]).some(o=>o.demo) || (state.messages||[]).some(m=>m.demo);
+  demoOn = has;
+  const t = document.getElementById('demoTxt'), b = document.getElementById('demoBtn');
+  if(t) t.textContent = has ? '清除演示' : '演示数据';
+  if(b) b.classList.toggle('on', has);
+}
+const _renderSync = render;
+render = function(){ _renderSync(); syncDemoBtn(); };
+
+/* —— 设置面板 —— */
+let autoPickOn = true;
+async function loadPickState(){
+  try { const r = await window.wb.pickGet(); autoPickOn = !!(r && r.enabled); } catch(e){}
+  const v = $('#setAutoPickVal'); if (v) v.textContent = autoPickOn ? '开' : '关';
+}
+function syncSetUI(){
+  syncRuntime();
+  const v=$('#setVoiceVal');
+  if(v) v.textContent = voiceOn ? '开' : '关';
+  const r=$('#setRingtoneVal');
+  if(r) r.textContent = RING_LABELS[ringKind] || '清脆叮';
+  const t=$('#setSpeakTimesVal');
+  if(t) t.textContent = speakTimes() + ' 次';
+  const a=$('#setAutoPickVal');
+  if(a) a.textContent = autoPickOn ? '开' : '关';
+}
+function openSettings(){ syncSetUI(); $('#setModal').classList.add('on'); }
+$('#setBtn').addEventListener('click', openSettings);
+/* 店里的齿轮：平台页是原生层（WebContentsView）盖在窗口最上面，
+   弹窗在它下面根本看不见 —— 以前点了就像「没反应，而且从此哪里都点不动」。
+   所以置前时先退回看板再开设置，看得见、关得掉。 */
+$('#railSetBtn').addEventListener('click', async ()=>{
+  if(front) await backToBoard();
+  openSettings();
+});
+$('#setClose').addEventListener('click', ()=>$('#setModal').classList.remove('on'));
+$('#setVoice').addEventListener('click', ()=>{ $('#voiceBtn').click(); syncSetUI(); });
+$('#setRingtone').addEventListener('click', ()=>{
+  const i = RING_KINDS.indexOf(ringKind);
+  ringKind = RING_KINDS[(i + 1) % RING_KINDS.length];
+  try { localStorage.setItem('wb_ring', ringKind); } catch(e){}
+  syncSetUI();
+  chime();
+});
+$('#setSpeakTimes').addEventListener('click', ()=>{
+  const n = speakTimes() % 3 + 1;
+  try { localStorage.setItem('wb_speak_times', String(n)); } catch(e){}
+  syncSetUI();
+  toast('播报次数：' + n + ' 次');
+});
+/* 自动拣货（美团 / 淘宝闪购）：主进程里每 5 秒扫一次待办；这里只负责开关 + 显示 */
+$('#setAutoPick').addEventListener('click', async ()=>{
+  try{
+    const r = await window.wb.pickSet(!autoPickOn);
+    if (r && r.ok) { autoPickOn = !!r.enabled; toast('自动拣货：' + (autoPickOn ? '已打开' : '已关闭')); }
+    else toast('切换失败：' + ((r && r.error) || '采集器未启动'));
+  }catch(e){ toast('切换失败：' + (e && e.message || e)); }
+  syncSetUI();
+});
+/* 试听：用户现场判断「到底是没播报，还是播报了但没出声」的按钮。
+   念的和真消息完全同句式（只有平台+店名，不带顾客名和内容），念不出来当场就能反馈。 */
+$('#setSpeakTest').addEventListener('click', ()=>{  if(!voiceOn){
+    toast('语音播报是关的，先点上面「语音播报」打开');
+    return;
+  }
+  const v = pickZhVoice();
+  rlog('[speech] test-click voice=' + (v ? v.name : 'none') + ' voices=' + readVoices().length);
+  speak('新消息，美团，一店店', false);
+  toast(v ? ('正在念（' + v.name + '）') : '系统里没找到中文音色，正在用默认音色念');
+});
+$('#setDiag').addEventListener('click', ()=>{ window.wb.openLog && window.wb.openLog(); });
+$('#setNotifyTest').addEventListener('click', async ()=>{
+  try{
+    const r = await window.wb.testNotify('');
+    toast(r && r.ok ? '已发出测试弹窗，点它试试' : ('发不出去：'+((r&&r.error)||'未知原因')));
+  }catch(e){ toast('发不出去：'+e.message); }
+});
+$('#setSite').addEventListener('click', ()=>{ window.wb.openUrl && window.wb.openUrl('https://xitoys.cn'); });
+$('#setTel').addEventListener('click', ()=>{
+  try{
+    navigator.clipboard.writeText('13800138000');
+    toast('电话已复制：13800138000');
+  }catch(e){ toast('电话：13800138000'); }
+});
+$('#setRefetch').addEventListener('click', async ()=>{
+  const ok = confirm('清空并抓取近 7 天：会先清空本机已抓的全部订单和消息，再从平台重新抓近 7 天。\n\n'
+    + '⚠️ 已抓到的收货地址、电话等隐私信息会被平台这次返回的内容覆盖，旧数据无法恢复。\n\n'
+    + '平台后台的订单和消息本身不受影响，只是本机台账重建。\n\n继续？');
+  if(!ok) return;
+  $('#setModal').classList.remove('on');
+  toast('已清空，正在重新抓取近 7 天…');
+  try{
+    const r = await window.wb.refetch7d();
+    if(!r || r.ok===false) toast('抓取失败：'+((r&&r.error)||'未知原因'));
+  }catch(e){ toast('抓取失败：'+(e&&e.message||e)); }
+});
+
+
+/* ================= 5.9 桌面端对齐手机版：新增的几块 =================
+   ① 应用内提醒卡：新单/新消息一到就画，不等系统通知（系统通知可能被专注助手吞掉）
+   ② 左栏店铺/订单/消息三颗导航按钮的高亮
+   ③ 设置页的「运行状态」数字、关于页的下载链接、右上标题下的店数
+   ④ 调试用：?page=settings 直接打开设置（截图验收用） */
+
+/* —— ① 应用内提醒卡（即时）—— */
+const ALERT_MAX = 3;
+const ALERT_LIFE = 9000;
+function alertColor(kind){
+  if (kind === 'order') return '#C98B8B';
+  if (kind === 'refund') return '#D64545';
+  return '#7A9E74';
+}
+function showAlert(p){
+  try{
+    const box = document.getElementById('alerts');
+    if(!box || !p) return;
+    const t = String(p.title || '');
+    const kind = String(p.kind || '');
+    const who = String(p.spokenText || '');
+    const store = String(p.accountId || '');
+    const now = new Date();
+    const hh = String(now.getHours()).padStart(2,'0'), mm = String(now.getMinutes()).padStart(2,'0');
+    const el = document.createElement('div');
+    el.className = 'alert';
+    el.innerHTML = '<div class="bar" style="background:'+alertColor(kind)+'"></div>'+
+      '<div class="abody"><div class="atop"><span class="atitle">'+esc(t)+'</span>'+
+      '<span class="atime">'+hh+':'+mm+'</span></div>'+
+      '<div class="atext">'+esc(String(p.body||''))+'</div>'+
+      '<div class="aact">点击打开对应页面 →</div></div>';
+    el.title = who || t;
+    el.addEventListener('click', () => {
+      try{
+        if (store) window.wb.promote(store, kind === 'message' || kind === 'msg' ? 'msg' : 'order');
+        else window.wb.goKind(kind === 'message' || kind === 'msg' ? 'msg' : 'order');
+      }catch(e){}
+      dismissAlert(el, true);
+    });
+    box.appendChild(el);
+    while (box.children.length > ALERT_MAX) dismissAlert(box.firstElementChild, true);
+    let timer = setTimeout(() => dismissAlert(el), ALERT_LIFE);
+    el.addEventListener('mouseenter', () => { clearTimeout(timer); });
+    el.addEventListener('mouseleave', () => { timer = setTimeout(() => dismissAlert(el), 2600); });
+    el._timer = timer;
+  }catch(e){}
+}
+function dismissAlert(el, now){
+  if(!el || !el.parentNode) return;
+  clearTimeout(el._timer);
+  el.classList.add('hide');
+  setTimeout(() => { try { el.remove(); } catch(e){} }, now ? 130 : 170);
+}
+
+/* —— ② 左栏导航高亮 —— */
+function syncRailNav(){
+  const tab = current;
+  const on = (id, v) => { const el = document.getElementById(id); if (el) el.classList.toggle('on', !!v); };
+  on('railOrderNav', !front && tab === 'order');
+  on('railMsgNav', !front && tab === 'msg');
+  on('railStoreNav', !front && !document.body.classList.contains('collapsed'));
+  on('railSetBtn', document.getElementById('setModal') && document.getElementById('setModal').classList.contains('on'));
+}
+document.getElementById('railStoreNav').addEventListener('click', async () => {
+  const collapsed = document.body.classList.contains('collapsed');
+  if (collapsed) await setCollapsed(false); else if (front) await backToBoard();
+  syncRailNav();
+});
+document.getElementById('railOrderNav').addEventListener('click', async () => {
+  if (front) await backToBoard('order'); else setTab('order');
+  syncRailNav();
+});
+document.getElementById('railMsgNav').addEventListener('click', async () => {
+  if (front) await backToBoard('msg'); else setTab('msg');
+  syncRailNav();
+});
+
+/* —— ③ 计数 / 运行状态 / 关于 —— */
+function updateCounts(){
+  const n = (accounts && accounts.length) || 0;
+  const txt = '全部店铺 · ' + n + ' 个账号';
+  ['#sideSub','#headSub','#setSub'].forEach(sel => { const el = document.querySelector(sel); if (el) el.textContent = txt; });
+  syncRuntime();
+}
+function syncRuntime(){
+  const el = document.getElementById('setAccountsVal');
+  if (!el) return;
+  const n = (accounts && accounts.length) || 0;
+  el.textContent = n + ' 个';
+  const led = document.getElementById('setLedgerVal');
+  if (led) {
+    const o = (state.orders || []).length, m = (state.messages || []).length;
+    led.textContent = '订单 ' + o + ' · 会话 ' + m;
+  }
+}
+document.getElementById('setDownload').addEventListener('click', () => {
+  if (window.wb.openUrl) window.wb.openUrl('https://xitoys.cn/download');
+});
+
+/* 设置面板开合时，左栏「设置」跟着亮/灭 */
+document.getElementById('setBtn').addEventListener('click', () => setTimeout(syncRailNav, 0));
+document.getElementById('setClose').addEventListener('click', () => setTimeout(syncRailNav, 0));
+
+/* —— ④ 调试：直接打开设置页截图 —— */
+if (location.hash === '#settings') setTimeout(() => { try { openSettings(); } catch(e){} }, 400);
+/* 样式验收用：electron . --page=alerttest 会铺三条假提醒，正常使用碰不到这个 hash */
+if (location.hash === '#collapsed') setTimeout(() => { try { setCollapsed(true); } catch(e){} }, 500);
+if (location.hash === '#alerttest') setTimeout(() => {
+  showAlert({ title:'新订单 · 美团外卖 一店', body:'3# 陈佳南(先生) · 无备注', kind:'order', accountId:(accounts[0]||{}).id });
+  setTimeout(() => showAlert({ title:'新消息 · 京东秒送 四店', body:'顾客：老板在吗，这个还有货吗', kind:'message' }), 260);
+  setTimeout(() => showAlert({ title:'退货提醒 · 淘宝闪购 三店', body:'1# 李女士 · 顾客申请退货', kind:'refund' }), 520);
+}, 700);
+
+syncRailNav();
+updateCounts();
+loadPickState();
+
+/* —— ⑤ 把左栏实测宽度报给主进程 ——
+   平台页是原生 WebContentsView，x 坐标必须让开左栏这一条。
+   以前两边各写一个常数（界面 64、主进程 38），一改宽度页面就压上来、
+   按钮文字被裁掉半个。现在只认界面量出来的值，改了宽度也不会再错位。 */
+function reportRailWidth(){
+  try {
+    const el = document.getElementById('rail');
+    if (!el) return;
+    const w = el.getBoundingClientRect().width;
+    if (w > 20 && window.wb && window.wb.railWidth) window.wb.railWidth(Math.round(w));
+  } catch(e){}
+}
+reportRailWidth();
+setTimeout(reportRailWidth, 300);
+window.addEventListener('resize', reportRailWidth);
+/* 左栏是 display:none 起步的（看板态不显示），加载时量到 0 不准。
+   进店 / 收起时它才出现，这里盯着尺寸变化补报一次，保证「先量到 0、后出现」也能纠正。 */
+try {
+  if (window.ResizeObserver) new ResizeObserver(reportRailWidth).observe(document.getElementById('rail'));
+} catch(e){}
+
+</script>
+</body>
+</html>

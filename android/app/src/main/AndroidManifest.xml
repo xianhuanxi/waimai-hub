@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Android 13 起通知必须用户授权，否则 nm.notify 静默丢弃 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 息屏/锁屏时亮屏弹出提醒（Android 14 起需用户在系统设置里单独允许，见 Notify.canFullScreen） -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.DISABLE_KEYGUARD" />
+    <!-- 常驻采集：前台服务 + dataSync 类型（Android 14 起必须声明类型，否则启动即崩） -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- 设置页「电池优化白名单」一键跳转用（用户点按钮才会触发系统弹窗） -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
+    <!--
+        targetSdk 34 起，应用默认「看不到」别的应用。
+        不声明这一段，TextToSpeech 找不到任何引擎，init 直接返回 ERROR(-1) ——
+        本机默认引擎是 com.iflytek.speechsuite，已实测确认。
+    -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".App"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher_app"
+        android:roundIcon="@mipmap/ic_launcher_app"
+        android:label="@string/app_name"
+        android:theme="@style/AppTheme"
+        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security">
+
+        <!--
+            启动页 = 首页（店铺页）。点开应用直接看到店铺列表与常驻底栏，
+            订单 / 消息 / 设置都在同一 Activity 里切层，不再多点一次「店铺管理」。
+            （原先那张「共存验证骨架页」已删，见 5.6.7。）
+
+            5.8.8：singleTop。首页和进店页互相 REORDER_TO_FRONT 提回前台，
+            必须复用已有实例 —— 一旦重建，进店页那个 WebView 就没了，页面又得重新下载。
+        -->
+        <activity
+            android:name=".ui.StoresActivity"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 进店页：不 finish，退到任务栈下面保活（WebView 不重新加载） -->
+        <activity
+            android:name=".ui.StoreWebActivity"
+            android:exported="false"
+            android:label="进店"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode" />
+
+        <!--
+            息屏/锁屏提醒页：透明 + 半透明压暗 + 居中卡片。
+            由通知的 FullScreenIntent 拉起（Android 官方通道），不进最近任务列表。
+        -->
+        <activity
+            android:name=".ui.AlertActivity"
+            android:exported="false"
+            android:theme="@style/AlertTheme"
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:noHistory="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|density|uiMode" />
+
+        <!--
+            常驻采集服务：App 退到后台、屏幕熄灭时也继续按店铺轮转采单。
+            没有它，采集只能活在首页 Activity 里 —— 用户一进店就停、App 一退后台就被回收，
+            表现就是「亮屏在操作时反而更容易漏报」。
+        -->
+        <service
+            android:name=".core.CollectService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 开机自启：重启手机后不用手动点开 App，采集接着跑（ColorOS 需允许自启动才生效） -->
+        <receiver
+            android:name=".core.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 看门狗：10 分钟一次，静默检查采集循环是否还活着。显式 Intent 触发，不写 intent-filter -->
+        <receiver
+            android:name=".core.WatchdogReceiver"
+            android:exported="false" />
+
+    </application>
+</manifest>

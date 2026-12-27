@@ -1,0 +1,68 @@
+{
+  "name": "waimai-hub",
+  "version": "3.1.8",
+  "private": true,
+  "description": "外卖管家 · 多店订单与顾客消息聚合提醒 · 只读抓取 / 点击跳转",
+  "main": "main.js",
+  "author": "waimai-hub contributors",
+  "scripts": {
+    "start": "electron .",
+    "icon": "node build-icon.js",
+    "dist": "electron-builder --win --x64",
+    "dist:dir": "electron-builder --win --x64 --dir"
+  },
+  "devDependencies": {
+    "electron": "45.4.1",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.huanxi.waimai.hub",
+    "productName": "外卖管家",
+    "copyright": "Copyright © 2026 waimai-hub contributors",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "collector.js",
+      "probe.js",
+      "store.js",
+      "ledger.js",
+      "runtime.js",
+      "net.js",
+      "mt.js",
+      "eleme.js",
+      "jd.js",
+      "side.js",
+      "preload.js",
+      "renderer/**/*",
+      "!renderer/*.bak-*",
+      "assets/**/*",
+      "package.json",
+      "autopick.js"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "assets/icon.ico",
+      "artifactName": "外卖管家-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "外卖管家",
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "asar": true
+  }
+}

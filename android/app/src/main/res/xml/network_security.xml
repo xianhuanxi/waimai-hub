@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    网络安全配置（2026-12-10 收紧）。
+
+    ① 移除 user 证书：原来同时信任「系统 CA + 用户安装的 CA」，
+       等于任何人往手机里装一张自签证书就能中间人抓走三家平台的登录态
+       （WebView 的 cookie 就是店老板的账号）。平台都用公网 CA 签发的证书，
+       只信系统根就够了。
+
+    ② 保留 cleartextTrafficPermitted="true"：商家后台页面里混着 http 的
+       图片/统计/字体资源，收紧会变成「页面能开、图全是白的」。
+       本应用自己不发任何明文请求（三家平台全是 HTTPS）。
+
+    如果哪天在装了抓包工具 / 公司代理的手机上出现白屏，
+    把 `<certificates src="user" />` 加回 trust-anchors 即可回退。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

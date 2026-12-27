@@ -1,0 +1,45 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'com.huanxi.waimaihub.next'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.huanxi.waimaihub.next'
+        minSdk 24
+        targetSdk 34
+        versionCode 188
+        versionName "5.9.93-next"
+    }
+    /* 新版独立签名（2026-12-07 生成），与旧版 waimai.jks 完全隔离。
+       包名 com.huanxi.waimaihub.next，可与旧版共存于同一台手机。
+       签名证书与密码不随仓库提交：通过环境变量 WAIMAI_KEYSTORE / WAIMAI_STORE_PASSWORD /
+       WAIMAI_KEY_ALIAS / WAIMAI_KEY_PASSWORD 提供。 */
+    signingConfigs {
+        release {
+            storeFile file(System.getenv('WAIMAI_KEYSTORE') ?: '../keystore/waimai_next.jks')
+            storePassword System.getenv('WAIMAI_STORE_PASSWORD') ?: ''
+            keyAlias System.getenv('WAIMAI_KEY_ALIAS') ?: 'waimaiguajia_next'
+            keyPassword System.getenv('WAIMAI_KEY_PASSWORD') ?: ''
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    // 零第三方依赖：WebView + 原生 SQLite + HTTP，全部用系统 API。
+    //
+    // 唯一例外（5.8.9）：androidx.webkit —— 多店铺登录态隔离只能靠 WebView 的
+    // 「多 Profile」能力，而这套 API 系统里没公开，只由 Google 官方的这套库用反射提供。
+    // 有了它，每家店一个独立 cookie 库 / localStorage / IndexedDB，互不串号。
+    implementation 'androidx.webkit:webkit:1.9.0'
+}
